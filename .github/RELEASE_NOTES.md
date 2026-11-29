@@ -47,6 +47,17 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.97
+
+**On Windows, a frameless window like VS Code.** The native title bar and the
+Win32 menu bar that stacked above Zyvro's own bar are gone. *File*, *Edit*,
+*View*, *Go* and *Window* now sit in the title bar, with their usual shortcuts:
+hover or ←/→ to move between menus, Alt to reach the bar, Alt+letter to open a
+menu (not while typing in a terminal). Minimize, maximize and close stay the
+system's own buttons, so Snap Layouts, the red close button and rounded corners
+still work. They match the bar's colour and height, and follow the zoom.
+macOS and Linux are unchanged. Contributed by Convicts42.
+
 ## New in alpha.96
 
 **Each harness shows its own icon.** In *Harness Providers*, the agent
