@@ -71,6 +71,75 @@ const read = (rel) => readFileSync(path.join(ROOT, rel), "utf8")
   check("la plus petite fenêtre garde la barre lisible", mod.MIN_WINDOW.width >= 900 && /minWidth: MIN_WINDOW\.width/.test(index))
 }
 
+// ---- Windows : sans cadre, les menus dans la barre, les boutons du système ------------------
+//
+// Sous Windows la barre native est cachée aussi ; ses menus passent dans la nôtre, et les
+// trois boutons du système se posent par-dessus sa droite (titleBarOverlay). Ce qui casse
+// en silence : un rectangle d'une autre teinte en haut à droite (la couleur donnée aux
+// boutons n'est plus le fond de la barre), des boutons qui débordent sur les commandes, ou
+// qui ne suivent plus le zoom, et macOS ou Linux qui perdent leur barre au passage.
+{
+  const bar = read("src/renderer/panels/TitleBar.tsx")
+  const index = read("src/main/index.ts")
+  const zoom = read("src/main/zoom.ts")
+  const css = read("src/renderer/styles.css")
+  const menuBar = read("src/renderer/panels/MenuBar.tsx")
+
+  check(
+    "**la barre native est cachée sous Windows aussi, et Linux garde son cadre**",
+    /titleBarStyle: process\.platform === "darwin" \? "hidden" : process\.platform === "win32" \? "hidden" : "default"/.test(index)
+  )
+  check(
+    "**les trois boutons de Windows sont ceux du système**, posés par-dessus la barre, au zoom retenu",
+    /titleBarOverlay: process\.platform === "win32" \? titleBarOverlay\(savedZoom\(\)\) : false/.test(index)
+  )
+
+  // La couleur des boutons, comparée au thème lui-même plutôt qu'à une copie.
+  let fond = null
+  try {
+    const theme = readFileSync(path.join(ROOT, "../Zyvro-frontend/src/app/globals.css"), "utf8")
+    const m = /--background:\s*([\d.]+)\s+([\d.]+)%\s+([\d.]+)%/.exec(theme)
+    if (m) {
+      const [h, s, l] = [Number(m[1]), Number(m[2]) / 100, Number(m[3]) / 100]
+      const k = (n) => (n + h / 30) % 12
+      const a = s * Math.min(l, 1 - l)
+      const f = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))))
+      fond = "#" + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, "0")).join("")
+    }
+  } catch {
+    // Le thème vit dans Zyvro-frontend, à côté : sans lui le rendu ne se construit pas non plus.
+  }
+  check(
+    "**les boutons de Windows se dessinent sur le fond même de la barre**",
+    fond !== null && mod.TITLEBAR_COLOR === fond && /bg-background/.test(bar),
+    `fond du thème ${fond ?? "introuvable"}, boutons sur ${mod.TITLEBAR_COLOR}`
+  )
+  check(
+    "ils font la hauteur de la barre sans sa bordure, qui continue sous eux",
+    mod.TITLEBAR_OVERLAY_HEIGHT === mod.TITLEBAR_HEIGHT - 1 && mod.titleBarOverlay(0).height === mod.TITLEBAR_OVERLAY_HEIGHT && /border-b/.test(bar)
+  )
+  check(
+    "**et grandissent avec le zoom**, comme la barre (1,2 ^ niveau)",
+    mod.titleBarOverlay(1).height === Math.round(mod.TITLEBAR_OVERLAY_HEIGHT * 1.2) &&
+      mod.titleBarOverlay(-1).height === Math.round(mod.TITLEBAR_OVERLAY_HEIGHT / 1.2) &&
+      /win\.setTitleBarOverlay\(titleBarOverlay\(level\)\)/.test(zoom) &&
+      /appliquer\(win, z\)/.test(zoom) &&
+      /"did-finish-load", \(\) => appliquer\(win, savedZoom\(\)\)/.test(zoom)
+  )
+  check(
+    "**la barre leur laisse la place qu'ils prennent**, lue dans la page (env(titlebar-area-*))",
+    /isWin \? "zy-wco" : "pr-2"/.test(bar) &&
+      /\.zy-wco \{\s*padding-right: calc\(100vw - env\(titlebar-area-x, 0px\) - env\(titlebar-area-width, 100vw\) \+ 8px\);/.test(css)
+  )
+  check("**les menus sont dans la barre sous Windows, et seulement là**", /\{isWin && \(\s*<>\s*<MenuBar \/>/.test(bar) && /if \(window\.zyvro\?\.platform === "win32"\)/.test(menuBar))
+  check("la barre de menus ne se saisit pas pour déplacer la fenêtre, le reste de la barre oui", /data-zy-menubar\s+role="menubar"\s+className="zy-nodrag/.test(menuBar))
+  check(
+    "**une entrée choisie est faite après le retour du focus** (Copy copie l'éditeur, pas le menu)",
+    /rendreFocus\(\)\s*if \(entree\) void window\.zyvro\.menu\.runAt\(entree\.at, entree\.label\)/.test(menuBar)
+  )
+  check("**Alt+lettre laisse le terminal tranquille** (Alt+F y est « forward-word »)", /dansUnTerminal\(e\.target\)\) return/.test(menuBar))
+}
+
 // ---- retenir la fenêtre ---------------------------------------------------------------------
 {
   const main = { workArea: { x: 0, y: 25, width: 1920, height: 1055 } }

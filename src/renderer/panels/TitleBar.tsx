@@ -4,6 +4,7 @@ import { Check, Code2, FolderOpen, LayoutPanelLeft, PanelBottom, PanelLeft, Pane
 import { cn } from "@/lib/utils"
 import { useWorkspace, type Mode } from "~/state/workspace"
 import { ProjectIcon } from "~/panels/ProjectIcon"
+import { MenuBar } from "~/panels/MenuBar"
 import { shellDock, subscribeShellDock } from "~/state/shellDock"
 import { closeProjectAt, newZyvro, openProject, switchProject } from "~/lib/project"
 import { layoutPrefs, setLayout, subscribeLayout, type LayoutPrefs } from "~/state/layoutPrefs"
@@ -14,6 +15,9 @@ import { layoutPrefs, setLayout, subscribeLayout, type LayoutPrefs } from "~/sta
 // which sit to the LEFT of the project tabs. The numbers (44 px high, 86 px kept
 // on the left) are shared with the main process in shared/windowChrome, and
 // scripts/check-window.mjs holds the two sides together.
+//
+// Sous Windows, la même barre porte en plus les menus à gauche (panels/MenuBar)
+// et laisse sa droite aux trois boutons du système, posés par-dessus elle.
 //
 // Les projets ouverts y sont des onglets : cliquer bascule, le + en ouvre un
 // de plus dans la même fenêtre, et chaque projet garde ses onglets de fichiers,
@@ -205,6 +209,9 @@ export function TitleBar() {
   const mode = useWorkspace((s) => s.mode)
   const togglePanel = useWorkspace((s) => s.togglePanel)
   const isMac = window.zyvro.platform === "darwin"
+  // Sous Windows la barre porte aussi les menus, à gauche, et laisse la droite aux trois
+  // boutons du système (shared/windowChrome, panels/MenuBar).
+  const isWin = window.zyvro.platform === "win32"
   const fullScreen = useSyncExternalStore(subscribeFullScreen, isFullScreen, () => false)
   // Projets en panneau : la barre n'en montre plus les onglets.
   const enOnglets = useSyncExternalStore(subscribeLayout, layoutPrefs, layoutPrefs).projects === "top"
@@ -212,12 +219,20 @@ export function TitleBar() {
   return (
     <header
       className={cn(
-        "zy-drag flex h-11 shrink-0 items-center gap-1 border-b border-white/[0.06] bg-background pr-2",
+        "zy-drag flex h-11 shrink-0 items-center gap-1 border-b border-white/[0.06] bg-background",
         // La place des trois boutons de macOS, sauf en plein écran : ils n'y
         // sont plus, comme dans Chrome, et la barre reprend sa gauche.
-        isMac && !fullScreen ? "pl-[86px]" : "pl-2"
+        isMac && !fullScreen ? "pl-[86px]" : isWin ? "pl-1" : "pl-2",
+        // Ceux de Windows sont à droite : la place qu'ils prennent, lue dans la page.
+        isWin ? "zy-wco" : "pr-2"
       )}
     >
+      {isWin && (
+        <>
+          <MenuBar />
+          {enOnglets && <div className="mx-1 h-4 w-px shrink-0 bg-white/[0.08]" />}
+        </>
+      )}
       {!enOnglets ? null : projects.length === 0 ? (
         <button
           className="zy-nodrag flex items-center gap-2 rounded-md px-2 py-1 text-[13px] text-foreground/90 hover:bg-white/[0.06]"

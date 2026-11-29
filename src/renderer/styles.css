@@ -71,6 +71,15 @@ button,
   -webkit-app-region: no-drag;
 }
 
+/* Sous Windows, les trois boutons du système sont posés par-dessus la droite de la
+   barre (titleBarOverlay, voir shared/windowChrome). La barre leur laisse exactement la
+   place qu'ils prennent, que Chromium donne en `env(titlebar-area-*)` — juste à toutes
+   les échelles d'écran, et sans eux en plein écran. Là où ces variables n'existent pas,
+   la marge retombe à 8 px, celle de `pr-2`. */
+.zy-wco {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px);
+}
+
 /* The tab strip scrolls without a visible bar. The shared one below is 10px
    tall, which inside a 36px strip leaves 26px for 36px tabs: they were clipped,
    and the strip scrolled vertically to show the rest. Hiding it gives the tabs

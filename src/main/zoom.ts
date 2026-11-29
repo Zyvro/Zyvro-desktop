@@ -1,6 +1,7 @@
 import { app, type BrowserWindow } from "electron"
 import fs from "node:fs"
 import path from "node:path"
+import { titleBarOverlay } from "../shared/windowChrome"
 
 // Le zoom de la fenêtre, retenu d'une session à l'autre, comme
 // `window.zoomLevel` de VS Code.
@@ -47,9 +48,16 @@ function retenir(level: number): void {
   }
 }
 
+// appliquer : le zoom de la page, et sous Windows les trois boutons du système, qui se
+// posent par-dessus la barre de titre et doivent grandir avec elle (shared/windowChrome).
+function appliquer(win: BrowserWindow, level: number): void {
+  win.webContents.setZoomLevel(level)
+  if (process.platform === "win32" && !win.isDestroyed()) win.setTitleBarOverlay(titleBarOverlay(level))
+}
+
 export function setZoom(win: BrowserWindow, level: number): void {
   const z = sanitizeZoom(level)
-  win.webContents.setZoomLevel(z)
+  appliquer(win, z)
   retenir(z)
 }
 
@@ -60,6 +68,6 @@ export function zoomBy(win: BrowserWindow, direction: 1 | -1 | 0): void {
 // Une fenêtre neuve reprend le zoom retenu, à chaque chargement (un
 // rechargement le remettrait sinon à 100 %), et ⌘-molette l'enregistre.
 export function trackZoom(win: BrowserWindow): void {
-  win.webContents.on("did-finish-load", () => win.webContents.setZoomLevel(savedZoom()))
+  win.webContents.on("did-finish-load", () => appliquer(win, savedZoom()))
   win.webContents.on("zoom-changed", (_event, sens) => zoomBy(win, sens === "in" ? 1 : -1))
 }
