@@ -1,4 +1,5 @@
 import type { Menu, MenuItem } from "electron"
+import type { MenuNode } from "../shared/menuTree"
 
 // Le menu de l'application, mis à plat pour la palette de commandes (⌘⇧P).
 //
@@ -40,6 +41,17 @@ function labelOf(item: MenuItem): string {
   return (item.label || "").replace(/&/g, "").trim()
 }
 
+// acceleratorOf : le raccourci de l'entrée. Celui des rôles d'Electron (Undo, Copy,
+// Reload…) n'est pas toujours écrit dans l'entrée : Electron le tire de sa table des rôles
+// au moment de dessiner le menu natif, par `getDefaultRoleAccelerator` — non documentée,
+// donc demandée prudemment.
+function acceleratorOf(item: MenuItem): string {
+  if (typeof item.accelerator === "string" && item.accelerator) return item.accelerator
+  const parDefaut = (item as unknown as { getDefaultRoleAccelerator?: () => unknown }).getDefaultRoleAccelerator
+  const a = typeof parDefaut === "function" ? parDefaut.call(item) : undefined
+  return typeof a === "string" ? a : ""
+}
+
 export function flattenMenu(menu: Menu | null): MenuCommand[] {
   const out: MenuCommand[] = []
   const walk = (items: MenuItem[], parents: string[]) => {
@@ -56,7 +68,7 @@ export function flattenMenu(menu: Menu | null): MenuCommand[] {
         id: [...parents, label].join(SEP),
         label,
         group: parents.join(SEP),
-        accelerator: typeof item.accelerator === "string" ? item.accelerator : "",
+        accelerator: acceleratorOf(item),
       })
     }
   }
@@ -79,4 +91,62 @@ export function findMenuItem(menu: Menu | null, id: string): MenuItem | null {
     }
   }
   return found && !found.submenu && found.enabled ? found : null
+}
+
+// ---- l'arbre, pour la barre de menus de Windows ---------------------------------------
+
+const TYPES = new Set<MenuNode["type"]>(["normal", "separator", "submenu", "checkbox", "radio"])
+
+// menuTree : le menu tel qu'on le voit — sans les entrées cachées (le second « Zoom In »,
+// qui ne sert qu'au raccourci), et sans séparateur en tête, en fin ou en double.
+export function menuTree(menu: Menu | null): MenuNode[] {
+  const walk = (items: MenuItem[], parent: number[]): MenuNode[] => {
+    const out: MenuNode[] = []
+    items.forEach((item, i) => {
+      if (!item.visible) return
+      const at = [...parent, i]
+      if (item.type === "separator") {
+        if (out.length > 0 && out[out.length - 1].type !== "separator") {
+          out.push({ at, type: "separator", label: "", sublabel: "", accelerator: "", enabled: false, checked: false, submenu: [] })
+        }
+        return
+      }
+      const submenu = item.submenu ? walk(item.submenu.items, at) : []
+      const label = labelOf(item)
+      if (!label) return
+      out.push({
+        at,
+        type: item.submenu ? "submenu" : TYPES.has(item.type as MenuNode["type"]) ? (item.type as MenuNode["type"]) : "normal",
+        label,
+        sublabel: typeof item.sublabel === "string" ? item.sublabel : "",
+        accelerator: item.submenu ? "" : acceleratorOf(item),
+        enabled: item.enabled,
+        checked: Boolean(item.checked),
+        submenu,
+      })
+    })
+    while (out.length > 0 && out[out.length - 1].type === "separator") out.pop()
+    return out
+  }
+  return menu ? walk(menu.items, []) : []
+}
+
+// findMenuItemAt : l'entrée à cette position, si elle porte toujours ce nom.
+//
+// Le menu est refait quand une fenêtre prend le focus (les fichiers récents suivent le
+// projet au premier plan) : entre l'ouverture d'un menu et le clic, une position peut
+// avoir changé de sens. Le nom vérifie qu'on fait bien ce que la personne a choisi.
+export function findMenuItemAt(menu: Menu | null, at: number[], label: string): MenuItem | null {
+  if (!menu || at.length === 0) return null
+  let items = menu.items
+  let found: MenuItem | null = null
+  for (let i = 0; i < at.length; i++) {
+    found = items[at[i]] ?? null
+    if (!found || found.type === "separator" || !found.visible) return null
+    if (i < at.length - 1) {
+      if (!found.submenu) return null
+      items = found.submenu.items
+    }
+  }
+  return found && !found.submenu && found.enabled && labelOf(found) === label ? found : null
 }

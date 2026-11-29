@@ -144,6 +144,60 @@ check(
   check("une entrée grisée n'y est pas", !ids.some((id) => id.includes("Disabled")))
   check("**et chaque identifiant retrouve son entrée**", plat.every((c) => f.findMenuItem(menu, c.id)?.label.replace(/&/g, "") === c.label))
   check("un chemin inconnu ne trouve rien", f.findMenuItem(menu, "File › Nope") === null && f.findMenuItem(menu, "File") === null)
+  check(
+    "le raccourci d'un rôle vient de la table d'Electron",
+    f.flattenMenu({ items: [item({ label: "View", submenu: { items: [item({ label: "Reload", role: "reload", getDefaultRoleAccelerator: () => "CmdOrCtrl+R" })] } })] })[0]
+      ?.accelerator === "CmdOrCtrl+R"
+  )
+}
+
+// ---- la barre de menus de Windows ----------------------------------------------------------
+{
+  const item = (o) => ({ type: "normal", visible: true, enabled: true, label: "", ...o })
+  const menu = {
+    items: [
+      item({ label: "&File", submenu: { items: [
+        item({ type: "separator" }),
+        item({ label: "Save", accelerator: "CmdOrCtrl+S" }),
+        item({ type: "separator" }),
+        item({ type: "separator" }),
+        item({ label: "Open Recent", submenu: { items: [
+          item({ label: "index.ts", sublabel: "src/main" }),
+          item({ label: "index.ts", sublabel: "src/preload" }),
+        ] } }),
+        item({ label: "Zoom In", accelerator: "CmdOrCtrl+Plus", visible: false }),
+        item({ label: "Disabled", enabled: false }),
+        item({ type: "separator" }),
+      ] } }),
+      item({ label: "Edit", submenu: { items: [item({ label: "Copy", role: "copy", getDefaultRoleAccelerator: () => "CmdOrCtrl+C" })] } }),
+    ],
+  }
+  const arbre = f.menuTree(menu)
+  const file = arbre[0]
+  check("**les titres, sans les `&` de Windows**", arbre.map((n) => n.label).join("|") === "File|Edit")
+  check(
+    "**ce qu'on voit, dans l'ordre** : sans entrée cachée, ni séparateur en tête, en fin ou en double",
+    file.submenu.map((n) => n.type === "separator" ? "—" : n.label).join("|") === "Save|—|Open Recent|Disabled",
+    file.submenu.map((n) => n.type === "separator" ? "—" : n.label).join("|")
+  )
+  check("une entrée grisée y est, grisée", file.submenu[3].enabled === false)
+  check("le raccourci d'un rôle y est (Copy, Ctrl+C)", arbre[1].submenu[0].accelerator === "CmdOrCtrl+C")
+  const recents = file.submenu[2].submenu
+  check("les récents gardent leur dossier en sous-titre", recents.map((n) => n.sublabel).join("|") === "src/main|src/preload")
+  check(
+    "**deux fichiers du même nom se distinguent par leur position**",
+    f.findMenuItemAt(menu, recents[1].at, "index.ts")?.sublabel === "src/preload" && f.findMenuItemAt(menu, recents[0].at, "index.ts")?.sublabel === "src/main"
+  )
+  check(
+    "**une position qui a changé de sens ne fait rien** (le menu refait entre l'ouverture et le clic)",
+    f.findMenuItemAt(menu, file.submenu[0].at, "Open Recent") === null && f.findMenuItemAt(menu, [0, 99], "Save") === null
+  )
+  check(
+    "ni un sous-menu, ni une entrée grisée, ni une cachée",
+    f.findMenuItemAt(menu, file.submenu[2].at, "Open Recent") === null &&
+      f.findMenuItemAt(menu, file.submenu[3].at, "Disabled") === null &&
+      f.findMenuItemAt(menu, [0, 5], "Zoom In") === null
+  )
 }
 
 // ---- le câblage ---------------------------------------------------------------

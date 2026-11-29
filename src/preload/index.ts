@@ -26,6 +26,7 @@ export type FileRead =
 import type { AgentKind, ModelChoices } from "../shared/harness"
 import type { AgentSettings, SkillCatalog, SkillPack } from "../shared/skills"
 import type { AgentShellRecord, NativeSpec } from "../shared/agentShell"
+import type { MenuNode } from "../shared/menuTree"
 export type { AgentShellRecord, NativeSpec }
 export type { AgentKind }
 
@@ -743,6 +744,10 @@ const api = {
       invoke("menu:list"),
     /** Faire ce que fait une entrée du menu, désignée par son chemin. */
     run: (id: string): Promise<boolean> => invoke("menu:run", id),
+    /** Le menu de l'application en arbre, pour la barre de menus dessinée sous Windows. */
+    tree: (): Promise<MenuNode[]> => invoke("menu:tree"),
+    /** Faire ce que fait l'entrée à cette position, si elle porte toujours ce nom. */
+    runAt: (at: number[], label: string): Promise<boolean> => invoke("menu:run-at", at, label),
     onToggleTerminal: (cb: () => void): Unsubscribe => on("menu:toggle-terminal", cb),
     onFindInFile: (cb: () => void): Unsubscribe => on("menu:find-in-file", cb),
     onFindInProject: (cb: () => void): Unsubscribe => on("menu:find-in-project", cb),

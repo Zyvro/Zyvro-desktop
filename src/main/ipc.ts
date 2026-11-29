@@ -45,7 +45,7 @@ import * as attachments from "./attachments"
 import * as commitMessage from "./commitmessage"
 import * as mimoInstall from "./mimoinstall"
 import { readSettingsFile, settingsPath, writeSettingsFile } from "./settingsFile"
-import { findMenuItem, flattenMenu } from "./menulist"
+import { findMenuItem, findMenuItemAt, flattenMenu, menuTree } from "./menulist"
 import * as updater from "./updater"
 import { studioWindows } from "./windows"
 import { clearProjectIcon, readProjectIcon, setProjectIcon } from "./projecticon"
@@ -1037,6 +1037,18 @@ export function registerIpc(onRecents?: () => void): void {
   ipcMain.handle("menu:run", async (event, id: string) => {
     const { win } = requireWorkspace(event)
     const item = findMenuItem(Menu.getApplicationMenu(), String(id ?? ""))
+    if (!item) return false
+    item.click(undefined, win, win.webContents)
+    return true
+  })
+
+  // La barre de menus de Windows : le même menu, en arbre, lu à chaque ouverture — et
+  // l'entrée choisie faite par le menu lui-même, rôles compris (Copy, Reload, Minimize).
+  ipcMain.handle("menu:tree", async () => menuTree(Menu.getApplicationMenu()))
+  ipcMain.handle("menu:run-at", async (event, at: unknown, label: unknown) => {
+    const { win } = requireWorkspace(event)
+    if (!Array.isArray(at) || !at.every((i) => Number.isInteger(i) && i >= 0)) return false
+    const item = findMenuItemAt(Menu.getApplicationMenu(), at as number[], String(label ?? ""))
     if (!item) return false
     item.click(undefined, win, win.webContents)
     return true

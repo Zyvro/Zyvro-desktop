@@ -8,13 +8,13 @@ import { bundledBinary } from "./daemon"
 import { prepare as prepareCliPath, scrubParentAgentEnv } from "./cli"
 import { appContextTemplate } from "./contextmenu"
 import fs from "node:fs"
-import { trackZoom, zoomBy } from "./zoom"
+import { savedZoom, trackZoom, zoomBy } from "./zoom"
 import { lastWindowClosed, launchedInBackground, startCapture } from "./capture"
 import { studioWindows } from "./windows"
 import { handleMedia, registerMediaScheme } from "./media"
 import { recordIncident, watchContents } from "./bugreport"
 import { fit as fitWindow, load as loadWindowState, save as saveWindowState, type WindowState } from "./windowState"
-import { MIN_WINDOW, TRAFFIC_LIGHTS } from "../shared/windowChrome"
+import { MIN_WINDOW, TRAFFIC_LIGHTS, titleBarOverlay } from "../shared/windowChrome"
 
 const isDev = !app.isPackaged
 
@@ -132,8 +132,13 @@ function createWindow(): BrowserWindow {
     // charge qu'avec « hidden » (ou « customButtonsOnHover »). Mélangés, les
     // trois boutons manquaient en plein écran : la souris en haut de l'écran
     // déroulait une barre de titre vide, sans fermer ni réduire.
-    titleBarStyle: process.platform === "darwin" ? "hidden" : "default",
+    //
+    // Sous Windows aussi, cachée : la barre de l'app porte les menus, et les trois boutons
+    // du système se posent à droite par-dessus elle (shared/windowChrome). Linux garde son
+    // cadre, que chaque bureau dessine à sa façon.
+    titleBarStyle: process.platform === "darwin" ? "hidden" : process.platform === "win32" ? "hidden" : "default",
     trafficLightPosition: TRAFFIC_LIGHTS,
+    titleBarOverlay: process.platform === "win32" ? titleBarOverlay(savedZoom()) : false,
     webPreferences: {
       preload: path.join(__dirname, "../preload/index.js"),
       // The renderer compiles workflow graphs and renders model output. It gets
