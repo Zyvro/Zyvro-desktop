@@ -47,6 +47,25 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.98
+
+**Home Assistant can see and instruct your agents.** *Settings › Home
+Assistant*: enter your local address and your Nabu Casa one, sign in with your
+Home Assistant account, press *Connect*. Studio connects to Home Assistant, never
+the other way: nothing listens on your Mac, and the link only exists while you
+turn it on. Home Assistant then gets a sensor per agent tab (working, waiting for
+you, idle, with its last messages), events when a turn ends or an agent waits,
+the actions `zyvro.prompt`, `zyvro.stop` and `zyvro.read`, and a "Zyvro Studio"
+LLM API to tick in your voice assistant so it can list, read and instruct your
+agents. An agent waiting on a permission or a question is never answered from
+Home Assistant. Needs the integration from
+[Zyvro-homeassistant](https://github.com/Zyvro/Zyvro-homeassistant).
+
+**Resume an agent session from its ID.** The agent launcher has a *Resume…*
+button: paste the session ID that `claude --resume` or `codex resume` take, and
+the session opens in a tab with Zyvro's model, permission and tools, instead of
+typing the command in a plain shell.
+
 ## New in alpha.97
 
 **On Windows, a frameless window like VS Code.** The native title bar and the
