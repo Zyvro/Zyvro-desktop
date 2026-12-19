@@ -366,13 +366,20 @@ export type HaBrowserArgs = {
   to_y?: number
   match?: string
   max_width?: number
+  /** screenshot : la grille graduée en pixels de page, pour un modèle de vision. */
+  grid?: boolean
+  /** mouse : la largeur de l'image où x,y ont été lus ; Studio ramène en pixels de page. */
+  image_width?: number
 }
 
 const VIEW = /^(browser|headless):\d{1,6}$/
 const REF = /^e\d{1,5}$/
 const KEY = /^[^\u0000-\u001f\u007f-\u009f]{1,24}$/
 const BROWSER_MODIFIERS = ["shift", "control", "ctrl", "alt", "meta", "command", "cmd"]
-export const BROWSER_SCREENSHOT_WIDTH = { min: 64, max: 2048, default: 1024 }
+// `page` : la largeur par défaut d'une capture pour Home Assistant. Une page
+// plus étroite sort à sa taille CSS (échelle 1, ce qu'on veut pour viser) ; une
+// plus large est réduite et la réponse dit l'échelle.
+export const BROWSER_SCREENSHOT_WIDTH = { min: 64, max: 2048, default: 1024, page: 1600 }
 
 /**
  * Les arguments d'une commande `browser`, ou null quand l'un manque, a le
@@ -413,7 +420,9 @@ export function parseBrowserArgs(args: Record<string, unknown>): HaBrowserArgs |
   const toX = num("to_x", 0, COORD_MAX)
   const toY = num("to_y", 0, COORD_MAX)
   const maxWidth = num("max_width", BROWSER_SCREENSHOT_WIDTH.min, BROWSER_SCREENSHOT_WIDTH.max)
-  if ([view, project, url, headless, go, ref, submit, key, match, dx, dy, x, y, toX, toY, maxWidth].some((v) => v === null)) return null
+  const grid = bool("grid")
+  const imageWidth = num("image_width", 16, 8192)
+  if ([view, project, url, headless, go, ref, submit, key, match, dx, dy, x, y, toX, toY, maxWidth, grid, imageWidth].some((v) => v === null)) return null
 
   if (view) {
     if (!VIEW.test(view as string) && !(action === "open" && view === "new")) return null
@@ -456,6 +465,8 @@ export function parseBrowserArgs(args: Record<string, unknown>): HaBrowserArgs |
   if (toX !== undefined) out.to_x = toX as number
   if (toY !== undefined) out.to_y = toY as number
   if (maxWidth !== undefined) out.max_width = maxWidth as number
+  if (grid !== undefined) out.grid = grid as boolean
+  if (imageWidth !== undefined) out.image_width = Math.round(imageWidth as number)
 
   // Ce que chaque geste exige.
   switch (action) {

@@ -80,6 +80,15 @@ eq("image Retina réduite", c.fitWidth(2560, 1600, 1024), { width: 1024, height:
 eq("image jamais agrandie", c.fitWidth(800, 600, 1024), { width: 800, height: 600 })
 eq("image vide : pas de division par zéro", c.fitWidth(0, 0, 1024), { width: 1, height: 1 })
 
+// L'échelle des captures : 1 pixel d'image = 1 pixel de souris quand ça tient.
+eq("page étroite : capture à sa taille CSS, échelle 1", c.shotGeometry({ width: 675, height: 940 }, 1600), { width: 675, height: 940, viewport: { width: 675, height: 940 }, scale: 1 })
+eq("page large réduite : l'échelle le dit", c.shotGeometry({ width: 1280, height: 800 }, 640), { width: 640, height: 400, viewport: { width: 1280, height: 800 }, scale: 0.5 })
+eq("**une position lue sur l'image Retina 1350 revient dans la page de 675**", c.toPage(646, 1350, 675), 323)
+eq("sans image_width, rien ne change", c.toPage(646, undefined, 675), 646)
+eq("la note à l'échelle 1 dit de lire tel quel", /use it as is/.test(c.shotNote(c.shotGeometry({ width: 675, height: 940 }, 1600))), true)
+eq("la note réduite donne image_width", /image_width=640/.test(c.shotNote(c.shotGeometry({ width: 1280, height: 800 }, 640))), true)
+eq("le script de grille se retire", c.GRID_REMOVE.includes(c.GRID_ID) && c.gridScript().includes("pointer-events:none"), true)
+
 const page = {
   url: "http://localhost:3000/",
   title: "Boutique",

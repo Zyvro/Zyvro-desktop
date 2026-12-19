@@ -1,5 +1,5 @@
 import { BrowserWindow, type NativeImage } from "electron"
-import { fitWidth, changesPage, snapshotText, type MouseOp } from "../shared/browserControl"
+import { changesPage, gridScript, GRID_REMOVE, shotGeometry, shotNote, snapshotText, toPage, type MouseOp, type ShotGeometry } from "../shared/browserControl"
 import { BROWSER_SCREENSHOT_WIDTH, type HaBrowserArgs } from "../shared/homeassistant"
 import type { BrowserHost } from "./shots"
 import {
@@ -168,19 +168,52 @@ export async function mouseOn(
   if (changesPage(op)) await waitForLoad(guest.contents, 5)
 }
 
-// shotJpeg : la page en JPEG, ramenée à `maxWidth` de large. Une capture
-// d'écran Retina fait 2560 points de large et plusieurs Mo : pour un assistant
-// qui regarde, 1024 suffit et tient dans ce qu'un message de Home Assistant peut porter.
+// viewportOf : la page visible en pixels CSS — l'espace où vise la souris.
+export async function viewportOf(guest: Guest): Promise<{ width: number; height: number }> {
+  const [width, height] = (await guest.contents.executeJavaScript("[innerWidth, innerHeight]", true)) as [number, number]
+  return { width, height }
+}
+
+// shotJpeg : la page en JPEG, à sa taille CSS (1 pixel d'image = 1 pixel de
+// souris, voir shotGeometry), réduite seulement au-delà de `maxWidth`. Une
+// capture Retina brute fait deux fois la taille de la page et trompait l'agent
+// sur l'échelle ; elle pesait aussi plusieurs Mo pour rien.
+//
+// `grid` dessine sur la page, le temps de la capture, une grille graduée en
+// pixels de page : c'est ce que lit un modèle de vision pour donner une
+// position que la souris comprend.
 export async function shotJpeg(
   guest: Guest,
-  maxWidth: number = BROWSER_SCREENSHOT_WIDTH.default
-): Promise<{ mime: "image/jpeg"; width: number; height: number; data: string }> {
-  const image: NativeImage = await guest.contents.capturePage()
-  const size = image.getSize()
-  const fit = fitWidth(size.width, size.height, maxWidth)
-  const small = fit.width < size.width ? image.resize({ width: fit.width, height: fit.height, quality: "good" }) : image
-  const out = small.getSize()
-  return { mime: "image/jpeg", width: out.width, height: out.height, data: small.toJPEG(80).toString("base64") }
+  maxWidth: number = BROWSER_SCREENSHOT_WIDTH.default,
+  grid = false
+): Promise<{ mime: "image/jpeg"; data: string; note: string } & ShotGeometry> {
+  let image: NativeImage
+  if (grid) {
+    await guest.contents.executeJavaScript(gridScript(), true)
+    try {
+      image = await guest.contents.capturePage()
+    } finally {
+      await guest.contents.executeJavaScript(GRID_REMOVE, true).catch(() => {})
+    }
+  } else {
+    image = await guest.contents.capturePage()
+  }
+  const geometry = shotGeometry(await viewportOf(guest), maxWidth)
+  const raw = image.getSize()
+  const out = raw.width === geometry.width && raw.height === geometry.height ? image : image.resize({ width: geometry.width, height: geometry.height, quality: "good" })
+  return { mime: "image/jpeg", ...geometry, data: out.toJPEG(80).toString("base64"), note: shotNote(geometry) }
+}
+
+/** Les coordonnées d'un geste, lues sur une image de `imageWidth`, en pixels de page. */
+export async function mouseCoords(
+  guest: Guest,
+  args: { x: number; y: number; toX?: number; toY?: number },
+  imageWidth?: number
+): Promise<{ x: number; y: number; toX?: number; toY?: number }> {
+  if (!imageWidth) return args
+  const { width } = await viewportOf(guest)
+  const conv = (v: number | undefined): number | undefined => (v === undefined ? undefined : toPage(v, imageWidth, width))
+  return { x: conv(args.x) as number, y: conv(args.y) as number, toX: conv(args.toX), toY: conv(args.toY) }
 }
 
 // ---- Home Assistant ------------------------------------------------------
@@ -265,13 +298,16 @@ export async function haBrowser(args: HaBrowserArgs, ctx: HaBrowserContext): Pro
     case "mouse": {
       const guest = served()
       const op = args.op as MouseOp
-      await mouseOn(guest, op, { x: args.x ?? 0, y: args.y ?? 0, toX: args.to_x, toY: args.to_y, dx: args.dx, dy: args.dy })
-      const base = { view: guest.view, ok: true }
+      const at = await mouseCoords(guest, { x: args.x ?? 0, y: args.y ?? 0, toX: args.to_x, toY: args.to_y }, args.image_width)
+      await mouseOn(guest, op, { ...at, dx: args.dx, dy: args.dy })
+      // Où le geste est vraiment parti, en pixels de page : l'agent voit la
+      // conversion au lieu de la supposer.
+      const base = { view: guest.view, ok: true, at: { x: at.x, y: at.y, ...(at.toX !== undefined ? { to_x: at.toX, to_y: at.toY } : {}) }, viewport: await viewportOf(guest) }
       return changesPage(op) ? { ...base, ...(await pageResult(guest)) } : base
     }
     case "screenshot": {
       const guest = served()
-      return { view: guest.view, ...(await shotJpeg(guest, args.max_width)) }
+      return { view: guest.view, ...(await shotJpeg(guest, args.max_width ?? BROWSER_SCREENSHOT_WIDTH.page, args.grid === true)) }
     }
     case "logs": {
       const guest = served()

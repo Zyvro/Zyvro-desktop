@@ -58,7 +58,7 @@ import {
   type Go,
   type Guest,
 } from "./browser"
-import { closeView, focusView, missingView, mouseOn, openPage } from "./browserOps"
+import { closeView, focusView, missingView, mouseCoords, mouseOn, openPage, shotJpeg, viewportOf } from "./browserOps"
 import { MOUSE_OPS, clampNumber, COORD_MAX, WHEEL_MAX, isMouseOp } from "../shared/browserControl"
 
 export const SHOTS_SERVER = "zyvro-app"
@@ -383,6 +383,10 @@ export const browserShotTool = {
       },
       path: { type: "string", description: "Write the PNG here instead of returning it." },
       ref: { type: "string", description: "Frame on this element instead of the whole page." },
+      grid: {
+        type: "boolean",
+        description: "Draw a grid labelled in page (mouse) coordinates on the screenshot, to aim zyvro_browser_mouse precisely. Default false.",
+      },
     },
   },
   annotations: { title: "Screenshot the page", readOnlyHint: true, openWorldHint: false },
@@ -431,6 +435,10 @@ export const browserMouseTool = {
       to_y: { type: "number", description: "For drag: where to release, vertical." },
       dx: { type: "number", description: "For wheel: horizontal pixels." },
       dy: { type: "number", description: "For wheel: vertical pixels." },
+      image_width: {
+        type: "number",
+        description: "If x,y (and to_x,to_y) were read on an image of another size than the page, its width: they are converted to page pixels. Screenshots from zyvro_browser_screenshot are already at page scale.",
+      },
     },
     required: ["op", "x", "y"],
   },
@@ -615,8 +623,14 @@ async function browserCall(
       if (args.op === "drag" && (to.toX === undefined || to.toY === undefined)) throw new Error("a drag needs to_x and to_y")
       const wheel = { dx: clampNumber(args.dx, -WHEEL_MAX, WHEEL_MAX) ?? undefined, dy: clampNumber(args.dy, -WHEEL_MAX, WHEEL_MAX) ?? undefined }
       if (args.op === "wheel" && wheel.dx === undefined && wheel.dy === undefined) throw new Error("a wheel needs dx or dy")
-      await mouseOn(guest, args.op, { x, y, ...to, ...wheel })
-      return text(`${args.op} at ${Math.round(x)},${Math.round(y)} — the page may have changed, read it again`)
+      const imageWidth = clampNumber(args.image_width, 16, 8192) ?? undefined
+      const at = await mouseCoords(guest, { x, y, ...to }, imageWidth)
+      await mouseOn(guest, args.op, { ...at, ...wheel })
+      const vp = await viewportOf(guest)
+      return text(
+        `${args.op} at ${Math.round(at.x)},${Math.round(at.y)}${at.toX !== undefined ? ` to ${Math.round(at.toX)},${Math.round(at.toY ?? 0)}` : ""} ` +
+          `(page ${vp.width}x${vp.height}) — the page may have changed, read it again`
+      )
     }
     case TOOL_BROWSER_SET: {
       const done = await setField(guest, String(args.ref ?? ""), {
@@ -653,6 +667,18 @@ async function browserCall(
         typeof args.ref === "string" ? args.ref : undefined
       )
       if (shot.file) return text(`Wrote the page to ${shot.file}`)
+      // Sans cadrage, l'image rendue est celle de shotJpeg : à la taille CSS de
+      // la page, pour que ce qu'on y lit soit ce que la souris vise (une capture
+      // Retina brute fait le double et envoyait les clics hors de la page).
+      if (typeof args.ref !== "string" || !args.ref) {
+        const page = await shotJpeg(guest, 2048, args.grid === true)
+        return {
+          content: [
+            { type: "image", data: page.data, mimeType: page.mime },
+            { type: "text", text: page.note },
+          ],
+        }
+      }
       return { content: [{ type: "image", data: shot.png.toString("base64"), mimeType: "image/png" }] }
     }
     case TOOL_BROWSER_LOGS: {

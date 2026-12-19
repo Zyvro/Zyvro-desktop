@@ -47,6 +47,17 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.103
+
+**Mouse aim matches what the agent sees.** Browser screenshots now come at the
+page's own scale (one image pixel per CSS pixel, instead of twice that on a
+Retina screen) and say the page size, so a position read on a screenshot is
+where the mouse clicks. An agent that read positions on another image can pass
+`image_width` and Studio converts them. Screenshots can draw a grid labelled in
+page coordinates (`grid: true`), which Home Assistant's *look* uses so its
+vision model answers with positions the mouse understands: games and other
+canvas pages become playable.
+
 ## New in alpha.102
 
 **Headless browser views.** Studio's browser can now open pages that never

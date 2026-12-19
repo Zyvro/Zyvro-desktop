@@ -118,6 +118,79 @@ export function fitWidth(width: number, height: number, maxWidth: number): { wid
   return { width: w, height: Math.max(1, Math.round((height * w) / width)) }
 }
 
+// ---- l'échelle des captures ----------------------------------------------
+//
+// La souris parle en pixels CSS de la page (ce que `sendInputEvent` attend).
+// Une capture, elle, sort en pixels de l'écran — deux fois plus sur un Retina —
+// puis on la réduit pour l'envoyer. Un agent qui lisait la position d'une balle
+// sur une image de 1350 de large et tirait à ces coordonnées dans une page de
+// 675 visait hors de la page : il a joué une partie entière sans un tir valide.
+//
+// D'où la règle : une capture se fait à la taille CSS de la page (1 pixel
+// d'image = 1 pixel de souris), et seulement réduite si la page dépasse la
+// largeur demandée — auquel cas `scale` le dit, et `mouse` accepte
+// `image_width` pour faire la conversion lui-même.
+
+export type ShotGeometry = {
+  /** La taille de l'image rendue. */
+  width: number
+  height: number
+  /** La page visible, en pixels CSS : l'espace des coordonnées de la souris. */
+  viewport: { width: number; height: number }
+  /** Pixels d'image par pixel de page : 1 veut dire « lisez et cliquez ». */
+  scale: number
+}
+
+/** La taille d'une capture d'une page de `viewport`, bornée à `maxWidth`. */
+export function shotGeometry(viewport: { width: number; height: number }, maxWidth: number): ShotGeometry {
+  const vw = Math.max(1, Math.round(viewport.width))
+  const vh = Math.max(1, Math.round(viewport.height))
+  const fit = fitWidth(vw, vh, maxWidth)
+  return { width: fit.width, height: fit.height, viewport: { width: vw, height: vh }, scale: Math.round((fit.width / vw) * 1000) / 1000 }
+}
+
+/** Des coordonnées lues sur une image de `imageWidth` de large, ramenées en pixels de page. */
+export function toPage(value: number, imageWidth: number | undefined, viewportWidth: number): number {
+  if (!imageWidth || !(imageWidth > 0) || !(viewportWidth > 0)) return value
+  return Math.round((value * viewportWidth) / imageWidth)
+}
+
+/** Ce qu'on dit à un modèle avec chaque capture, pour qu'il vise juste. */
+export function shotNote(g: ShotGeometry): string {
+  const base = `The page is ${g.viewport.width}x${g.viewport.height} CSS pixels; mouse x,y are in those pixels, from the top-left of the visible page.`
+  return g.scale === 1
+    ? `${base} This image is at the same scale: read a position on it and use it as is.`
+    : `${base} This image is ${g.width}x${g.height} (scale ${g.scale}): divide positions read on it by ${g.scale}, or pass image_width=${g.width} to mouse and it converts.`
+}
+
+// La grille qu'on dessine sur la page avant une capture qu'un modèle de vision
+// va lire : graduée en pixels de page, elle lui donne des coordonnées qu'il n'a
+// pas à deviner. Un script injecté plutôt qu'un dessin sur l'image : Electron ne
+// dessine pas sur une NativeImage, et la page sait mieux que nous où sont ses
+// pixels. `pointer-events: none`, retirée juste après la capture.
+export const GRID_ID = "__zyvro_grid__"
+export function gridScript(step = 100): string {
+  return `(() => {
+  const old = document.getElementById(${JSON.stringify(GRID_ID)}); if (old) old.remove();
+  const w = innerWidth, h = innerHeight, s = ${step};
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.id = ${JSON.stringify(GRID_ID)};
+  svg.setAttribute("width", w); svg.setAttribute("height", h);
+  svg.style.cssText = "position:fixed;left:0;top:0;z-index:2147483647;pointer-events:none";
+  const add = (tag, attrs, text) => { const e = document.createElementNS(ns, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; svg.appendChild(e); };
+  for (let x = s / 2; x < w; x += s / 2) add("line", { x1: x, y1: 0, x2: x, y2: h, stroke: x % s ? "rgba(255,0,255,.25)" : "rgba(255,0,255,.7)", "stroke-width": 1 });
+  for (let y = s / 2; y < h; y += s / 2) add("line", { x1: 0, y1: y, x2: w, y2: y, stroke: y % s ? "rgba(255,0,255,.25)" : "rgba(255,0,255,.7)", "stroke-width": 1 });
+  const label = (x, y, t) => { add("rect", { x: x + 1, y: y + 1, width: t.length * 7 + 4, height: 13, fill: "rgba(0,0,0,.75)" }); add("text", { x: x + 3, y: y + 11, fill: "#fff", "font-size": 11, "font-family": "monospace" }, t); };
+  for (let x = s; x < w; x += s) label(x, 0, String(x));
+  for (let y = s; y < h; y += s) label(0, y, String(y));
+  for (let x = s; x < w; x += s) for (let y = s; y < h; y += s) if ((x / s + y / s) % 2 === 0) label(x, y, x + "," + y);
+  document.documentElement.appendChild(svg);
+  return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r([w, h]))));
+})()`
+}
+export const GRID_REMOVE = `document.getElementById(${JSON.stringify(GRID_ID)})?.remove()`
+
 // ---- la page en texte ---------------------------------------------------
 
 export const SNAPSHOT_MAX = 12_000

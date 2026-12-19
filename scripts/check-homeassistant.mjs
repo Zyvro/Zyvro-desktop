@@ -220,6 +220,10 @@ eq("resume_session : id douteux refusé", h.parseCommand({ command: "resume_sess
   eq("browser : cmd_id douteux refusé", h.parseCommand({ command: "browser", cmd_id: "../x", args: { action: "list" } }), null)
 }
 
+eq("browser screenshot : grid accepté", h.parseCommand({ command: "browser", cmd_id: "c", args: { action: "screenshot", grid: true } })?.args.grid, true)
+eq("browser mouse : image_width accepté et arrondi", h.parseCommand({ command: "browser", cmd_id: "c", args: { action: "mouse", op: "click", x: 1, y: 2, image_width: 1350.4 } })?.args.image_width, 1350)
+eq("browser mouse : image_width mal typé refusé", h.parseCommand({ command: "browser", cmd_id: "c", args: { action: "mouse", op: "click", x: 1, y: 2, image_width: "1350" } }), null)
+
 eq("délais de reprise croissants et bornés", [0, 1, 2, 3, 4, 9].map(h.retryDelay), [3000, 5000, 10000, 30000, 60000, 60000])
 
 // ---- la fenêtre de connexion ----
