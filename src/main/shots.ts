@@ -30,20 +30,20 @@ import {
   TOOL_BROWSER_EVAL,
   TOOL_BROWSER_KEY,
   TOOL_BROWSER_LOGS,
+  TOOL_BROWSER_MOUSE,
   TOOL_BROWSER_OPEN,
   TOOL_BROWSER_READ,
   TOOL_BROWSER_SCROLL,
   TOOL_BROWSER_SET,
   TOOL_BROWSER_SHOT,
+  TOOL_BROWSER_TABS,
   TOOL_BROWSER_TYPE,
   TOOL_BROWSER_WAIT,
-  allowed,
-  canGo,
   clickRef,
   describeViews,
   evalInPage,
   hoverRef,
-  navigate,
+  listViews,
   overlaysIn,
   pickGuest,
   pressKey,
@@ -58,6 +58,8 @@ import {
   type Go,
   type Guest,
 } from "./browser"
+import { closeView, focusView, missingView, mouseOn, openPage } from "./browserOps"
+import { MOUSE_OPS, clampNumber, COORD_MAX, WHEEL_MAX, isMouseOp } from "../shared/browserControl"
 
 export const SHOTS_SERVER = "zyvro-app"
 export const TOOL_PERMISSION = "zyvro_permission"
@@ -195,6 +197,12 @@ export const browserOpenTool = {
       url: { type: "string", description: "http or https address to open." },
       go: { type: "string", enum: ["back", "forward", "reload"], description: "Move in history instead of opening an address." },
       wait_seconds: { type: "number", description: "How long to wait for the page to finish loading. Default 15." },
+      headless: {
+        type: "boolean",
+        description:
+          "Open it without a tab: nothing appears in the editor, the page lives in the background (1280x800) and is listed in the sidebar's Browser section as headless. " +
+          "Same session and same tools — read, click, mouse, screenshot. Reuses the headless view you name in view, else makes a new one. Default false.",
+      },
     },
   },
   annotations: { title: "Open a page", readOnlyHint: false, openWorldHint: true },
@@ -399,6 +407,51 @@ export const browserLogsTool = {
   annotations: { title: "Console and failed requests", readOnlyHint: true, openWorldHint: false },
 }
 
+export const browserMouseTool = {
+  name: TOOL_BROWSER_MOUSE,
+  description:
+    "Move or click the mouse in the test browser at page coordinates, for what a ref cannot reach: a canvas, a map, a slider, a drag-and-drop, a context menu. " +
+    "x and y are CSS pixels in the visible viewport, from its top-left corner — (0,0) is not the top of the whole page. Take a screenshot to find them.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      view: {
+        type: "string",
+        description: "Which browser view, when several are open — an id from zyvro_list_windows, such as browser:2.",
+      },
+      op: {
+        type: "string",
+        enum: [...MOUSE_OPS],
+        description:
+          "move (hover), click, double_click, right_click, down / up (hold and release the left button), drag (from x,y to to_x,to_y), wheel (scroll by dx,dy pixels; dy > 0 goes down).",
+      },
+      x: { type: "number", description: "Horizontal position, CSS pixels." },
+      y: { type: "number", description: "Vertical position, CSS pixels." },
+      to_x: { type: "number", description: "For drag: where to release, horizontal." },
+      to_y: { type: "number", description: "For drag: where to release, vertical." },
+      dx: { type: "number", description: "For wheel: horizontal pixels." },
+      dy: { type: "number", description: "For wheel: vertical pixels." },
+    },
+    required: ["op", "x", "y"],
+  },
+  annotations: { title: "Mouse", readOnlyHint: false, openWorldHint: false },
+}
+
+export const browserTabsTool = {
+  name: TOOL_BROWSER_TABS,
+  description:
+    "List the browser views — tabs the user can see and headless ones — with title, address, headless and active; bring a tab to the front (focus); or close a view. " +
+    "A headless view has no tab to focus.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["list", "focus", "close"], description: "Default list." },
+      view: { type: "string", description: "For focus and close: the view id, such as browser:2 or headless:1." },
+    },
+  },
+  annotations: { title: "Browser tabs", readOnlyHint: false, openWorldHint: false },
+}
+
 export const BROWSER_TOOLS = [
   browserOpenTool,
   browserReadTool,
@@ -411,6 +464,8 @@ export const BROWSER_TOOLS = [
   browserShotTool,
   browserLogsTool,
   browserEvalTool,
+  browserMouseTool,
+  browserTabsTool,
 ]
 
 // BrowserHost est ce que le serveur ne peut pas savoir tout seul : où est le
@@ -502,29 +557,25 @@ async function browserCall(
   // la page ouverte, et dire « ouvrez-en une » est plus utile que d'en ouvrir
   // une vide.
   if (name === TOOL_BROWSER_OPEN) {
-    const patience = typeof args.wait_seconds === "number" ? args.wait_seconds : 15
-    const go = typeof args.go === "string" ? (args.go as Go) : null
-
-    if (go) {
-      const guest = pickGuest(all, view)
-      if (!guest) throw new Error(missingView(view))
-      if (!canGo(guest, go)) throw new Error(`nothing to go ${go} to in ${guest.view || "this view"}`)
-      navigate(guest, go)
-      await waitForLoad(guest.contents, patience)
-      return text(await describe(serveGuest(guest)))
-    }
-
-    const url = String(args.url ?? "")
-    const verdict = allowed(url, {
-      visited: pickGuest(all, view)?.visited ?? new Set(),
-      projectDir: host.projectDir(win),
+    const go = typeof args.go === "string" ? (args.go as Go) : undefined
+    const guest = await openPage(all, host, win, {
+      url: typeof args.url === "string" ? args.url : "",
+      go,
+      view,
+      headless: args.headless === true,
+      wait: typeof args.wait_seconds === "number" ? args.wait_seconds : 15,
     })
-    if (!verdict.ok) throw new Error(verdict.why)
+    return text(await describe(guest))
+  }
 
-    const guest = await host.open(win, view)
-    await guest.contents.loadURL(verdict.url)
-    await waitForLoad(guest.contents, patience)
-    return text(await describe(serveGuest(guest)))
+  // Les vues, pas une page : lister, montrer un onglet, fermer une vue.
+  if (name === TOOL_BROWSER_TABS) {
+    const action = typeof args.action === "string" ? args.action : "list"
+    if (action === "list") return text(JSON.stringify({ views: listViews().map(({ windowId: _w, ...v }) => v) }, null, 1))
+    if (!view) throw new Error(`say which view to ${action} — ${missingView("")}`)
+    if (action === "focus") return text(`${focusView(view)} is now the active tab`)
+    if (action === "close") return text(`closed ${await closeView(view)}`)
+    throw new Error(`no such action: ${action} — list, focus or close`)
   }
 
   const guest = pickGuest(all, view)
@@ -554,6 +605,18 @@ async function browserCall(
       pressKey(guest, key, Array.isArray(args.modifiers) ? args.modifiers.map(String) : [])
       await waitForLoad(guest.contents, 5)
       return text(`pressed ${key}`)
+    }
+    case TOOL_BROWSER_MOUSE: {
+      if (!isMouseOp(args.op)) throw new Error(`say which op: ${MOUSE_OPS.join(", ")}`)
+      const x = clampNumber(args.x, 0, COORD_MAX)
+      const y = clampNumber(args.y, 0, COORD_MAX)
+      if (x === null || y === null) throw new Error("say where: x and y, in CSS pixels from the top-left of the visible page")
+      const to = { toX: clampNumber(args.to_x, 0, COORD_MAX) ?? undefined, toY: clampNumber(args.to_y, 0, COORD_MAX) ?? undefined }
+      if (args.op === "drag" && (to.toX === undefined || to.toY === undefined)) throw new Error("a drag needs to_x and to_y")
+      const wheel = { dx: clampNumber(args.dx, -WHEEL_MAX, WHEEL_MAX) ?? undefined, dy: clampNumber(args.dy, -WHEEL_MAX, WHEEL_MAX) ?? undefined }
+      if (args.op === "wheel" && wheel.dx === undefined && wheel.dy === undefined) throw new Error("a wheel needs dx or dy")
+      await mouseOn(guest, args.op, { x, y, ...to, ...wheel })
+      return text(`${args.op} at ${Math.round(x)},${Math.round(y)} — the page may have changed, read it again`)
     }
     case TOOL_BROWSER_SET: {
       const done = await setField(guest, String(args.ref ?? ""), {
@@ -633,18 +696,6 @@ async function describe(guest: Guest): Promise<string> {
     `${page.elements.length} elements to click or type into` +
     `${page.more_below ? ", and more below the fold" : ""}. Read it for the text.`
   )
-}
-
-// missingView : le refus qui dit quoi faire. Nommer une vue fermée et n'avoir
-// aucune vue ne se réparent pas de la même façon.
-function missingView(view: string): string {
-  const open = describeViews()
-  if (view) {
-    return open.length === 0
-      ? `there is no browser view open — call ${TOOL_BROWSER_OPEN} with a url`
-      : `no browser view called ${view}. Open: ${open.map((v) => v.view).join(", ")}`
-  }
-  return `no page open in the test browser — call ${TOOL_BROWSER_OPEN} with a url first`
 }
 
 // shoot : la photo de la fenêtre, vues natives comprises.

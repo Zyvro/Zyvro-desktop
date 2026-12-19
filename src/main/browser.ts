@@ -1,4 +1,5 @@
 import {
+  app,
   BrowserWindow,
   Menu,
   WebContentsView,
@@ -10,6 +11,8 @@ import {
 } from "electron"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
+import { mouseEvents, type MouseArgs, type MouseOp } from "../shared/browserControl"
+import { markCaptureWindow } from "./windows"
 
 // Un navigateur de test dans l'IDE, que l'agent pilote.
 //
@@ -42,6 +45,8 @@ export const TOOL_BROWSER_SCROLL = "zyvro_browser_scroll"
 export const TOOL_BROWSER_SET = "zyvro_browser_set"
 export const TOOL_BROWSER_WAIT = "zyvro_browser_wait"
 export const TOOL_BROWSER_EVAL = "zyvro_browser_eval"
+export const TOOL_BROWSER_MOUSE = "zyvro_browser_mouse"
+export const TOOL_BROWSER_TABS = "zyvro_browser_tabs"
 
 // ---- la politique -------------------------------------------------------
 //
@@ -149,6 +154,8 @@ export type Guest = {
   console: LogLine[]
   requests: RequestLine[]
   visited: Set<string>
+  /** Une vue sans onglet : voir « les vues sans tête » plus bas. */
+  headless?: boolean
 }
 
 // KEPT borne ce qu'on garde : une page bavarde écrit des milliers de lignes, et
@@ -164,14 +171,18 @@ const guests = new Map<number, Guest>()
 // avoir demandé qu'on en ouvre une.
 const waiting = new Map<number, Array<(guest: Guest) => void>>()
 
-export function registerGuest(contents: WebContents, windowId: number, view = ""): Guest {
+export function registerGuest(contents: WebContents, windowId: number, view = "", headless = false): Guest {
   const existing = guests.get(contents.id)
   if (existing) return existing
 
-  const guest: Guest = { id: contents.id, view, contents, windowId, console: [], requests: [], visited: new Set() }
+  const guest: Guest = { id: contents.id, view, contents, windowId, console: [], requests: [], visited: new Set(), ...(headless ? { headless: true } : {}) }
   guests.set(contents.id, guest)
 
-  const promised = waiting.get(windowId)
+  // Une vue sans onglet ne répond à aucune attente d'onglet : `waiting` est la
+  // promesse « le rendu a monté la vue que tu as demandée », et une vue sans
+  // tête que le principal crée lui-même la résoudrait à tort — l'agent qui
+  // demande un onglet piloterait alors une page que personne ne voit.
+  const promised = headless ? undefined : waiting.get(windowId)
   if (promised) {
     waiting.delete(windowId)
     for (const resolve of promised) resolve(guest)
@@ -216,6 +227,121 @@ export function registerGuest(contents: WebContents, windowId: number, view = ""
 
   return guest
 }
+
+// ---- les vues sans tête -------------------------------------------------
+//
+// Une page qui vit dans le processus principal et nulle part dans l'écran :
+// aucun onglet, aucune fenêtre montrée. L'agent (ou Home Assistant) en ouvre
+// une pour lire une page, remplir un formulaire, vérifier un état, sans que
+// l'écran de la personne bouge. La barre latérale, elle, les liste — on voit
+// ce qui tourne même si rien ne s'affiche.
+//
+// Pourquoi une fenêtre cachée et pas une `WebContentsView` détachée : essayé
+// dans Electron, une vue qui n'est posée sur aucune fenêtre charge la page,
+// exécute son JavaScript et a la bonne taille, mais elle ne se peint jamais.
+// `capturePage` échoue (« Current display surface not available for capture »)
+// et un clic envoyé par `sendInputEvent` n'arrive pas à la page. Une
+// `BrowserWindow` jamais montrée (`show: false`) se peint, reçoit les
+// événements d'entrée et se photographie — c'est la voie documentée pour un
+// rendu sans écran. On la marque comme fenêtre « autre » (windows.ts) pour que
+// ni le serveur de captures ni les diffusions aux fenêtres de Studio ne la
+// prennent pour un projet.
+//
+// Même session (`BROWSER_PARTITION`) que les onglets : les connexions faites
+// dans un onglet servent à la vue sans tête, et inversement — c'est ce qui
+// permet « ouvre mon tableau de bord » sans se reconnecter. Même bac à sable.
+
+/** La taille d'un navigateur ordinaire : une page responsive montre sa mise en page de bureau. */
+export const HEADLESS_SIZE = { width: 1280, height: 800 }
+
+let headlessCount = 0
+const headlessWindows = new Map<number, BrowserWindow>()
+const headlessListeners = new Set<(windowId: number) => void>()
+
+/** Qui veut savoir quand l'ensemble des vues sans tête (ou leur titre, leur adresse) change. */
+export function onHeadlessChange(listener: (windowId: number) => void): () => void {
+  headlessListeners.add(listener)
+  return () => headlessListeners.delete(listener)
+}
+
+function headlessChanged(windowId: number): void {
+  for (const listener of headlessListeners) listener(windowId)
+}
+
+export type HeadlessInfo = { view: string; title: string; url: string }
+
+export function headlessOf(windowId: number): HeadlessInfo[] {
+  return openViews()
+    .filter((g) => g.headless && g.windowId === windowId)
+    .map((g) => ({ view: g.view, title: g.contents.getTitle(), url: g.contents.getURL() }))
+}
+
+// createHeadless : une vue de plus, rattachée à la fenêtre de Studio qui l'a
+// demandée (c'est ce qui lui donne un projet, une politique et un propriétaire
+// à qui la montrer).
+export function createHeadless(windowId: number): Guest {
+  const view = `headless:${++headlessCount}`
+  const win = new BrowserWindow({
+    show: false,
+    width: HEADLESS_SIZE.width,
+    height: HEADLESS_SIZE.height,
+    // La taille de la page, pas celle de la fenêtre avec ses bordures.
+    useContentSize: true,
+    // Jamais au premier plan, jamais dans le Dock ni la barre des tâches.
+    focusable: false,
+    skipTaskbar: true,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      partition: BROWSER_PARTITION,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Une page cachée voit ses minuteries ralenties jusqu'à l'arrêt : sans
+      // ça, un `setTimeout` de la page ne part jamais et l'agent attend.
+      backgroundThrottling: false,
+    },
+  })
+  markCaptureWindow(win)
+  const contents = win.webContents
+  const guest = registerGuest(contents, windowId, view, true)
+  headlessWindows.set(contents.id, win)
+  // Les liens `target="_blank"` restent dans la vue (registerGuest) ; une page
+  // qui voudrait sortir de la politique par un `window.open` n'ouvre rien.
+  const changed = () => headlessChanged(windowId)
+  contents.on("page-title-updated", changed)
+  contents.on("did-navigate", changed)
+  contents.on("did-navigate-in-page", changed)
+  win.once("closed", () => {
+    headlessWindows.delete(guest.id)
+    headlessChanged(windowId)
+  })
+  // Chaque vue est suivie par le propriétaire : la fermeture de la fenêtre de
+  // Studio ferme les siennes, sinon elles survivraient sans personne pour les
+  // lister ni les fermer.
+  const owner = BrowserWindow.fromId(windowId)
+  owner?.once("closed", () => closeHeadless(view))
+  headlessChanged(windowId)
+  return guest
+}
+
+export function closeHeadless(view: string): boolean {
+  const guest = openViews().find((g) => g.headless && g.view === view)
+  if (!guest) return false
+  const win = headlessWindows.get(guest.id)
+  headlessWindows.delete(guest.id)
+  if (win && !win.isDestroyed()) win.destroy()
+  guests.delete(guest.id)
+  headlessChanged(guest.windowId)
+  return true
+}
+
+export function closeAllHeadless(): void {
+  for (const guest of openViews()) if (guest.headless) closeHeadless(guest.view)
+}
+
+// À la sortie de l'application : une fenêtre cachée est encore une fenêtre, et
+// l'app ne se terminerait pas proprement avec elles ouvertes.
+app?.on?.("before-quit", closeAllHeadless)
 
 // contextTemplate : ce que le clic droit propose, et rien de plus.
 //
@@ -478,12 +604,51 @@ export function describeViews(): Array<Record<string, unknown>> {
     view: g.view,
     url: g.contents.getURL(),
     title: g.contents.getTitle(),
+    ...(g.headless ? { headless: true } : {}),
     serving: g.view === lastServed,
   }))
 }
 
+// ---- les onglets --------------------------------------------------------
+
+// L'onglet que la personne regarde, par fenêtre. Seul le rendu le sait (le
+// processus principal ne voit que des `WebContents`) ; il le dit à chaque
+// changement, et ce registre le garde pour répondre à « lequel est actif ».
+const activeTabs = new Map<number, string>()
+
+export function noteActiveTab(windowId: number, view: string): void {
+  if (view) activeTabs.set(windowId, view)
+  else activeTabs.delete(windowId)
+}
+
+export type ViewInfo = {
+  view: string
+  title: string
+  url: string
+  headless: boolean
+  active: boolean
+  windowId: number
+}
+
+// listViews : tout ce qui est ouvert, onglets et vues sans tête. Une vue sans
+// tête est « active » quand c'est celle que les outils servent en ce moment —
+// elle n'a pas d'onglet à avoir au premier plan, mais c'est elle que « la
+// page » désigne sans nom.
+export function listViews(): ViewInfo[] {
+  return openViews().map((g) => ({
+    view: g.view,
+    title: g.contents.getTitle(),
+    url: g.contents.getURL(),
+    headless: g.headless === true,
+    active: g.headless ? g.view === lastServed : activeTabs.get(g.windowId) === g.view,
+    windowId: g.windowId,
+  }))
+}
+
 export function guestForWindow(windowId: number): Guest | undefined {
-  return [...guests.values()].find((g) => g.windowId === windowId && !g.contents.isDestroyed())
+  // Les vues sans tête n'y sont pas : cette fonction répond à « quel onglet
+  // révéler dans cette fenêtre », et un onglet est ce qu'une vue sans tête n'est pas.
+  return [...guests.values()].find((g) => g.windowId === windowId && !g.headless && !g.contents.isDestroyed())
 }
 
 // waitForGuest attend que le rendu ait monté la vue de cette fenêtre.
@@ -695,6 +860,12 @@ export async function clickRef(guest: Guest, ref: string): Promise<{ x: number; 
   return point
 }
 
+// revealRef amène l'élément à l'écran sans rien faire d'autre : « montre-moi
+// le bouton du bas » n'est pas « clique dessus ».
+export async function revealRef(guest: Guest, ref: string): Promise<void> {
+  if (!(await boxOf(guest, ref))) throw missing(ref)
+}
+
 export async function typeInto(
   guest: Guest,
   ref: string,
@@ -753,6 +924,53 @@ export async function hoverRef(guest: Guest, ref: string): Promise<void> {
   const box = await boxOf(guest, ref)
   if (!box) throw missing(ref)
   guest.contents.sendInputEvent({ type: "mouseMove", x: Math.round(box.x), y: Math.round(box.y) })
+}
+
+// sendMouse : un geste de souris complet, aux coordonnées de la page.
+//
+// Coordonnées en pixels CSS du *viewport*, pas de la page entière : (0,0) est
+// le coin visible. C'est ce que `getBoundingClientRect` rend et ce que
+// `sendInputEvent` attend — convertir entre les deux est l'erreur classique
+// quand la page est défilée. Le glissement attend un peu entre ses mouvements :
+// une page qui réagit au `requestAnimationFrame` ne voit pas dix mouvements
+// envoyés dans la même milliseconde.
+export async function sendMouse(guest: Guest, op: MouseOp, args: MouseArgs): Promise<void> {
+  if (guest.contents.isDestroyed()) throw new Error("the test browser was closed")
+  for (const { waitMs, ...event } of mouseEvents(op, args)) {
+    if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs))
+    guest.contents.sendInputEvent(event as Parameters<WebContents["sendInputEvent"]>[0])
+  }
+  // Le temps que la page reçoive ce qu'on lui a envoyé. `sendInputEvent` rend la
+  // main avant que le rendu ait traité l'événement, et une lecture lancée
+  // aussitôt par un autre canal (`executeJavaScript`) peut passer devant : vu
+  // sur la page d'essai, un clic suivi d'une lecture immédiate lisait l'état
+  // d'avant. La molette en demande plus — le défilement est animé.
+  await new Promise((resolve) => setTimeout(resolve, op === "wheel" ? 300 : 80))
+}
+
+// scrollByPixels : défiler de tant de pixels, dans la page ou dans un élément.
+// Distinct de `scrollPage` (haut/bas par pas) parce qu'on vient ici d'un
+// ordre chiffré — « descends de 400 pixels, à gauche de 100 » — et qu'un
+// sens plus une quantité n'exprime pas le défilement horizontal.
+export async function scrollByPixels(
+  guest: Guest,
+  what: { ref?: string; dx?: number; dy?: number }
+): Promise<{ x: number; y: number; height: number }> {
+  const dx = Math.round(what.dx ?? 0)
+  const dy = Math.round(what.dy ?? 0)
+  const target = what.ref
+    ? `document.querySelector('[${REF_ATTR}=' + ${JSON.stringify(JSON.stringify(what.ref))} + ']')`
+    : "null"
+  const script = `(() => {
+    const el = ${target}
+    if (${JSON.stringify(Boolean(what.ref))} && !el) return null
+    if (el) el.scrollBy(${dx}, ${dy})
+    else scrollBy(${dx}, ${dy})
+    return { x: Math.round(el ? el.scrollLeft : scrollX), y: Math.round(el ? el.scrollTop : scrollY), height: Math.round(el ? el.scrollHeight : document.documentElement.scrollHeight) }
+  })()`
+  const where = await inPage<{ x: number; y: number; height: number } | null>(guest, script)
+  if (!where) throw missing(what.ref ?? "")
+  return where
 }
 
 // pressKey : une touche, avec ses modificateurs. Échap ferme, Tab passe au

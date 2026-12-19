@@ -47,6 +47,25 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.102
+
+**Headless browser views.** Studio's browser can now open pages that never
+show on screen: agents (and Home Assistant) drive them like any browser tab,
+and the sidebar's *Browser* section lists them with a *headless* badge, a close
+button and *Show in a tab* to bring one into view.
+
+**Mouse and tab control.** Agents get `zyvro_browser_mouse` (move, click,
+double and right click, drag, wheel at page coordinates) and
+`zyvro_browser_tabs` (list, focus, close); `zyvro_browser_open` takes
+`headless: true`.
+
+**Home Assistant drives the browser.** With the updated integration, your
+assistant can open a page (headless or in a tab), read it, click, type, use the
+mouse, switch tabs and take screenshots. Its tools are now grouped into skills
+it loads only when needed, so a small model keeps its context for the
+conversation. Running JavaScript in the page is not available from Home
+Assistant.
+
 ## New in alpha.101
 
 **Home Assistant can open projects and start agents.** With the Zyvro Studio

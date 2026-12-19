@@ -405,6 +405,18 @@ const api = {
     // pouvoir les y dessiner : c'est le rendu qui la monte.
     onDevtoolsOpen: (cb: (payload: { view: string }) => void): Unsubscribe => on("browser:devtools-open", cb),
     onDevtoolsClosed: (cb: (payload: { view: string }) => void): Unsubscribe => on("browser:devtools-closed", cb),
+    // Les vues sans tête : ni onglet ni fenêtre, mais la barre latérale les
+    // liste. `headless` rend la liste à l'ouverture, `onHeadless` la pousse à
+    // chaque changement (une vue ouverte, fermée, un titre ou une adresse).
+    headless: (): Promise<Array<{ view: string; title: string; url: string }>> => invoke("browser:headless"),
+    closeHeadless: (view: string): Promise<boolean> => invoke("browser:headless-close", view),
+    onHeadless: (cb: (views: Array<{ view: string; title: string; url: string }>) => void): Unsubscribe =>
+      on("browser:headless", cb),
+    // Un ordre venu du principal (Home Assistant, un agent) : fermer cet onglet.
+    onClose: (cb: (payload: { view: string }) => void): Unsubscribe => on("browser:close", cb),
+    // L'onglet navigateur au premier plan (vide quand ce n'en est pas un) : le
+    // principal ne le voit pas, et `zyvro_browser_tabs` doit pouvoir le dire.
+    active: (view: string): void => ipcRenderer.send("browser:active", view),
   },
 
   agent: {

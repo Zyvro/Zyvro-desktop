@@ -34,11 +34,16 @@ import {
   openViews,
   placeTools,
   registerGuest,
+  closeHeadless,
+  headlessOf,
+  noteActiveTab,
+  onHeadlessChange,
   showDevTools,
   toolsOpen,
   waitForGuest,
   type Guest,
 } from "./browser"
+import { haBrowser } from "./browserOps"
 import * as git from "./git"
 import * as conversations from "./conversations"
 import * as attachments from "./attachments"
@@ -297,7 +302,8 @@ export const browserHost: BrowserHost = {
     // Sans ça, l'agent piloterait une page que personne ne regarde.
     const named = view && view !== "new" ? viewNamed(view) : null
     if (named) {
-      win.webContents.send("browser:open", { view })
+      // Une vue sans tête n'a rien à révéler : la nommer la pilote, c'est tout.
+      if (!named.headless) win.webContents.send("browser:open", { view })
       return named
     }
     if (view !== "new") {
@@ -560,6 +566,28 @@ export function registerIpc(onRecents?: () => void): void {
     },
     recent: () => loadRecents(),
     records: (project) => agentShells.load(path.join(app.getPath("userData"), "agent-shells"), project).catch(() => []),
+    browser: async (args, project) => {
+      // La fenêtre du projet nommé, sinon celle au premier plan, sinon la
+      // première : même règle que `open` ci-dessous. Une vue déjà nommée garde
+      // sa propre fenêtre (pickGuest la retrouve), ce choix ne vaut que pour ce
+      // qu'on crée.
+      const candidates = studioWindows()
+      const win =
+        (project ? candidates.find((w) => workspaces.get(w)?.list().some((p) => p.project === project)) : undefined) ??
+        candidates.find((w) => w.isFocused()) ??
+        candidates[0]
+      if (!win) throw new Error("Zyvro Studio has no window open on the Mac.")
+      return await haBrowser(args, {
+        all: candidates,
+        host: browserHost,
+        win,
+        projectOf: (windowId) => {
+          const w = BrowserWindow.fromId(windowId)
+          const root = w ? workspaces.get(w)?.root : null
+          return root ? path.basename(root) : ""
+        },
+      })
+    },
     open: async (request) => {
       // La fenêtre qui a déjà ce projet, sinon celle au premier plan, sinon la
       // première ; aucune : on en ouvre une, comme l'icône de capture le fait.
@@ -1086,6 +1114,25 @@ export function registerIpc(onRecents?: () => void): void {
     const guest = openViews().find((g) => g.id === Number(contentsId))
     if (guest) placeTools(guest, bounds ?? null)
     return true
+  })
+
+  // Les vues sans tête de cette fenêtre : la barre latérale les liste au
+  // premier affichage, puis se met à jour sur `browser:headless`.
+  ipcMain.handle("browser:headless", (event) => headlessOf(requireWorkspace(event).win.id))
+  ipcMain.handle("browser:headless-close", (event, view: unknown) => {
+    const { win } = requireWorkspace(event)
+    // Seulement les siennes : une fenêtre ne ferme pas les vues d'une autre.
+    if (typeof view !== "string" || !headlessOf(win.id).some((v) => v.view === view)) return false
+    return closeHeadless(view)
+  })
+  // Le rendu dit quel onglet est au premier plan : lui seul le sait.
+  ipcMain.on("browser:active", (event, view: unknown) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (win) noteActiveTab(win.id, typeof view === "string" ? view.slice(0, 40) : "")
+  })
+  onHeadlessChange((windowId) => {
+    const win = BrowserWindow.fromId(windowId)
+    if (win && !win.isDestroyed()) win.webContents.send("browser:headless", headlessOf(windowId))
   })
 
   ipcMain.handle("browser:visited", async (event, contentsId: number, url: string) => {

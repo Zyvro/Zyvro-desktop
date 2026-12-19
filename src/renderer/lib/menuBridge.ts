@@ -218,3 +218,25 @@ window.zyvro.browser.onOpen((payload) => {
   }
   state.openBrowser({ reuse: wanted !== "new" })
 })
+
+// Fermer un onglet navigateur à la demande du principal (Home Assistant, un
+// agent : `zyvro_browser_tabs close`). Le rendu possède les onglets ; c'est lui
+// qui les ferme, comme à la main, et la vue disparaît avec.
+window.zyvro.browser.onClose((payload) => {
+  const view = payload?.view ?? ""
+  const state = useWorkspace.getState()
+  if (view && state.tabs.some((t) => t.id === view && t.kind === "browser")) state.closeTab(view)
+})
+
+// Quel onglet navigateur est au premier plan : le principal ne le voit pas, et
+// « active » dans la liste des onglets doit dire vrai. Un abonnement au magasin,
+// pas un effet : il se déclenche exactement quand l'onglet actif change.
+let reportedTab = ""
+useWorkspace.subscribe((state) => {
+  const active = state.tabs.find((t) => t.id === state.activeTabId)
+  const id = active?.kind === "browser" ? active.id : ""
+  // Le titre d'une page change cent fois : on ne redit que ce qui a changé.
+  if (id === reportedTab) return
+  reportedTab = id
+  window.zyvro.browser.active(id)
+})

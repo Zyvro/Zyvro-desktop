@@ -19,6 +19,7 @@ import {
   recentTurns,
   retryDelay,
   transcriptPhase,
+  type HaBrowserArgs,
   type HaCommand,
   type HaSession,
   type HaStatus,
@@ -60,6 +61,11 @@ export type HaHost = {
    * fenêtre l'a fait (ou refusé).
    */
   open(request: HaOpenWithoutId): Promise<void>
+  /**
+   * Un geste du navigateur de Studio (onglets visibles et vues sans tête).
+   * `project` : le chemin d'un projet connu, ou null pour la fenêtre au premier plan.
+   */
+  browser(args: HaBrowserArgs, project: string | null): Promise<Record<string, unknown>>
 }
 
 type HaOpenWithoutId = HaOpenRequest extends infer R ? (R extends { id: string } ? Omit<R, "id"> : never) : never
@@ -718,7 +724,7 @@ export class HomeAssistantLink {
   }
 
   private async runProjects(
-    command: Exclude<HaCommand, { command: "prompt" | "stop" | "read" }>
+    command: Exclude<HaCommand, { command: "prompt" | "stop" | "read" | "browser" }>
   ): Promise<Record<string, unknown>> {
     switch (command.command) {
       case "projects": {
@@ -785,6 +791,13 @@ export class HomeAssistantLink {
       if (this.socket) this.send({ type: "zyvro/reply", cmd_id: command.cmd_id, ok, ...payload })
     }
     try {
+      if (command.command === "browser") {
+        // Le projet nomme la fenêtre de Studio ; sans lui, celle au premier
+        // plan. Résolu parmi les projets connus, comme les autres commandes.
+        const project = command.args.project ? this.project(command.args.project) : null
+        reply(true, { result: await this.host.browser(command.args, project) })
+        return
+      }
       if (command.command !== "prompt" && command.command !== "stop" && command.command !== "read") {
         reply(true, { result: await this.runProjects(command) })
         this.poke()

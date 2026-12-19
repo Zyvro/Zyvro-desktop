@@ -11,6 +11,7 @@
 
 import { parseTranscript, recordTitle, type AgentShellRecord, type Turn } from "./agentShell"
 import { isAgentKind, speaksCodex, type AgentKind } from "./harness"
+import { COORD_MAX, WHEEL_MAX, clampNumber, isMouseOp, type MouseOp } from "./browserControl"
 
 export const HA_PROTOCOL = 1
 
@@ -324,6 +325,169 @@ export type HaCommand =
   | { command: "history"; cmd_id: string; args: { project: string } }
   | { command: "start_session"; cmd_id: string; args: { project: string; harness: AgentKind | null; model: string | null; prompt: string; name: string } }
   | { command: "resume_session"; cmd_id: string; args: { session_id: string } }
+  | { command: "browser"; cmd_id: string; args: HaBrowserArgs }
+
+// ---- le navigateur, piloté depuis Home Assistant -----------------------------------------
+//
+// Le protocole est numéroté avec le reste (HA_PROTOCOL), additif : une commande
+// de plus, `browser`, dont `args.action` choisit le geste. Ce qui vient de Home
+// Assistant — donc d'un assistant vocal, donc d'un modèle — est relu ici une
+// fois, strictement : un champ de mauvais type refuse la commande entière
+// plutôt que d'être ignoré, parce qu'un geste exécuté à moitié (cliquer sans
+// la bonne référence) est pire qu'un refus qui dit quoi corriger. `eval`
+// n'existe pas dans cette liste, exprès : exécuter du JavaScript dans une page
+// sur la foi d'une phrase n'est pas un geste qu'on ouvre à distance.
+
+export const HA_BROWSER_ACTIONS = [
+  "list", "open", "navigate", "focus", "close", "snapshot", "click", "type", "key", "scroll", "mouse", "screenshot", "logs",
+] as const
+export type HaBrowserAction = (typeof HA_BROWSER_ACTIONS)[number]
+
+export type HaBrowserArgs = {
+  action: HaBrowserAction
+  /** « browser:3 » (onglet visible), « headless:1 », ou « new » pour `open`. */
+  view?: string
+  /** Un nom ou un chemin de projet, résolu par `matchProject`. */
+  project?: string
+  url?: string
+  headless?: boolean
+  go?: "back" | "forward" | "reload"
+  ref?: string
+  text?: string
+  submit?: boolean
+  key?: string
+  modifiers?: string[]
+  dx?: number
+  dy?: number
+  op?: MouseOp
+  x?: number
+  y?: number
+  to_x?: number
+  to_y?: number
+  match?: string
+  max_width?: number
+}
+
+const VIEW = /^(browser|headless):\d{1,6}$/
+const REF = /^e\d{1,5}$/
+const KEY = /^[^\u0000-\u001f\u007f-\u009f]{1,24}$/
+const BROWSER_MODIFIERS = ["shift", "control", "ctrl", "alt", "meta", "command", "cmd"]
+export const BROWSER_SCREENSHOT_WIDTH = { min: 64, max: 2048, default: 1024 }
+
+/**
+ * Les arguments d'une commande `browser`, ou null quand l'un manque, a le
+ * mauvais type, ou sort de ce qui a un sens. Les nombres sont finis et ramenés
+ * dans leurs bornes ; les textes perdent leurs caractères de contrôle (une
+ * frappe « \n » serait Entrée).
+ */
+export function parseBrowserArgs(args: Record<string, unknown>): HaBrowserArgs | null {
+  const action = HA_BROWSER_ACTIONS.find((a) => a === args.action)
+  if (!action) return null
+  const out: HaBrowserArgs = { action }
+
+  const present = (k: string): boolean => args[k] !== undefined && args[k] !== null
+  // `null` d'un lecteur = présent mais invalide : on refuse tout.
+  const str = (k: string, max: number): string | null | undefined => {
+    if (!present(k)) return undefined
+    const v = args[k]
+    if (typeof v !== "string") return null
+    return v.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max)
+  }
+  const bool = (k: string): boolean | null | undefined => (!present(k) ? undefined : typeof args[k] === "boolean" ? (args[k] as boolean) : null)
+  const num = (k: string, min: number, max: number): number | null | undefined =>
+    !present(k) ? undefined : clampNumber(args[k], min, max)
+
+  const view = str("view", 24)
+  const project = str("project", 500)
+  const url = str("url", 2000)
+  const headless = bool("headless")
+  const go = str("go", 10)
+  const ref = str("ref", 12)
+  const submit = bool("submit")
+  const key = str("key", 24)
+  const match = str("match", 200)
+  const dx = num("dx", -WHEEL_MAX, WHEEL_MAX)
+  const dy = num("dy", -WHEEL_MAX, WHEEL_MAX)
+  const x = num("x", 0, COORD_MAX)
+  const y = num("y", 0, COORD_MAX)
+  const toX = num("to_x", 0, COORD_MAX)
+  const toY = num("to_y", 0, COORD_MAX)
+  const maxWidth = num("max_width", BROWSER_SCREENSHOT_WIDTH.min, BROWSER_SCREENSHOT_WIDTH.max)
+  if ([view, project, url, headless, go, ref, submit, key, match, dx, dy, x, y, toX, toY, maxWidth].some((v) => v === null)) return null
+
+  if (view) {
+    if (!VIEW.test(view as string) && !(action === "open" && view === "new")) return null
+    out.view = view as string
+  }
+  if (project) out.project = project as string
+  // Le texte d'une frappe garde sa longueur utile (un formulaire), mais
+  // tronquer en silence une chaîne de 50 000 caractères est un refus.
+  if (present("text")) {
+    if (typeof args.text !== "string" || args.text.length > 4000) return null
+    out.text = args.text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+  }
+  if (present("modifiers")) {
+    const m = args.modifiers
+    if (!Array.isArray(m) || m.length > 6) return null
+    const cleaned = m.map((v) => (typeof v === "string" ? v.toLowerCase().trim() : ""))
+    if (cleaned.some((v) => !BROWSER_MODIFIERS.includes(v))) return null
+    out.modifiers = cleaned
+  }
+  if (url) out.url = url as string
+  if (headless !== undefined) out.headless = headless as boolean
+  if (go) {
+    if (go !== "back" && go !== "forward" && go !== "reload") return null
+    out.go = go
+  }
+  if (ref) {
+    if (!REF.test(ref as string)) return null
+    out.ref = ref as string
+  }
+  if (submit !== undefined) out.submit = submit as boolean
+  if (key) {
+    if (!KEY.test(key as string)) return null
+    out.key = key as string
+  }
+  if (match) out.match = match as string
+  if (dx !== undefined) out.dx = dx as number
+  if (dy !== undefined) out.dy = dy as number
+  if (x !== undefined) out.x = x as number
+  if (y !== undefined) out.y = y as number
+  if (toX !== undefined) out.to_x = toX as number
+  if (toY !== undefined) out.to_y = toY as number
+  if (maxWidth !== undefined) out.max_width = maxWidth as number
+
+  // Ce que chaque geste exige.
+  switch (action) {
+    case "list":
+    case "snapshot":
+    case "logs":
+    case "screenshot":
+    case "open":
+      return out
+    case "navigate":
+      return out.url || out.go ? out : null
+    case "focus":
+    case "close":
+      return out.view && out.view !== "new" ? out : null
+    case "click":
+      return out.ref ? out : null
+    case "type":
+      return out.ref && out.text !== undefined ? out : null
+    case "key":
+      return out.key ? out : null
+    case "scroll":
+      return out.ref || out.dx !== undefined || out.dy !== undefined ? out : null
+    case "mouse": {
+      if (!isMouseOp(args.op)) return null
+      out.op = args.op
+      if (out.x === undefined || out.y === undefined) return null
+      if (out.op === "drag" && (out.to_x === undefined || out.to_y === undefined)) return null
+      if (out.op === "wheel" && out.dx === undefined && out.dy === undefined) return null
+      return out
+    }
+  }
+}
 
 const ID = /^[\w-]{1,80}$/
 
@@ -377,6 +541,10 @@ export function parseCommand(event: unknown): HaCommand | null {
     }
     case "resume_session":
       return sessionId ? { command: "resume_session", cmd_id, args: { session_id: sessionId } } : null
+    case "browser": {
+      const parsed = parseBrowserArgs(args)
+      return parsed ? { command: "browser", cmd_id, args: parsed } : null
+    }
     default:
       return null
   }
