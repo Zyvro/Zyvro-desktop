@@ -66,7 +66,7 @@ const user = (text) => ({ type: "user", message: { role: "user", content: text }
 const toolResult = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] } }
 const assistant = (stop, text = "") => ({ type: "assistant", message: { role: "assistant", stop_reason: stop, content: text ? [{ type: "text", text }] : [{ type: "tool_use", name: "Bash", input: {} }] } })
 eq("claude : une demande en cours", h.transcriptPhase("claude", lines(user("fais les tests"))), "working")
-eq("claude : appel d'outil", h.transcriptPhase("claude", lines(user("x"), assistant("tool_use"))), "working")
+eq("claude : arrêté sur un appel d'outil", h.transcriptPhase("claude", lines(user("x"), assistant("tool_use"))), "tool")
 eq("claude : résultat d'outil", h.transcriptPhase("claude", lines(user("x"), assistant("tool_use"), toolResult)), "working")
 eq("claude : fin de tour", h.transcriptPhase("claude", lines(user("x"), assistant("tool_use"), toolResult, assistant("end_turn", "Fini."))), "idle")
 eq(
@@ -76,6 +76,13 @@ eq(
 )
 eq("claude : interrompu (Échap)", h.transcriptPhase("claude", lines(user("x"), assistant("tool_use"), user("[Request interrupted by user]"))), "idle")
 eq("claude : une commande locale ne lance pas de tour", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), user("<command-name>/clear</command-name>"))), "idle")
+eq(
+  "**claude : une notification de tâche de fond après la fin ne relance pas le tour**",
+  h.transcriptPhase("claude", lines(user("x"), assistant("end_turn", "ok"), { type: "system", subtype: "turn_duration" }, user("<task-notification>\n<task-id>b1</task-id>"))),
+  "idle"
+)
+eq("claude : ni un rappel système", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), user("<system-reminder>x</system-reminder>"))), "idle")
+eq("claude : une vraie demande, si", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), user("relance les tests"))), "working")
 eq("claude : une sous-tâche ne compte pas", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), { ...user("x"), isSidechain: true })), "idle")
 eq("claude : rien de lisible", h.transcriptPhase("claude", "pas du json\n"), null)
 
@@ -83,12 +90,17 @@ eq("claude : rien de lisible", h.transcriptPhase("claude", "pas du json\n"), nul
 const ev = (type) => ({ type: "event_msg", payload: { type } })
 eq("codex : tour en cours", h.transcriptPhase("codex", lines(ev("task_started"), ev("token_count"))), "working")
 eq("codex : tour fini", h.transcriptPhase("codex", lines(ev("task_started"), ev("task_complete"))), "idle")
+const item = (type) => ({ type: "response_item", payload: { type } })
+eq("codex : arrêté sur un appel d'outil", h.transcriptPhase("codex", lines(ev("task_started"), item("function_call"))), "tool")
+eq("codex : la sortie revenue, il continue", h.transcriptPhase("codex", lines(ev("task_started"), item("custom_tool_call"), item("custom_tool_call_output"))), "working")
 eq("codex : tour interrompu", h.transcriptPhase("codex", lines(ev("task_started"), ev("turn_aborted"))), "idle")
 
 // ---- état annoncé ----
 const st = (kind, phase, quietMs, hasTranscript = true) => h.agentState({ kind, phase, hasTranscript, quietMs })
 eq("travaille et l'écran bouge : working", st("claude", "working", 500), "working")
-eq("travaille mais l'écran est figé : waiting", st("claude", "working", h.WAITING_QUIET_MS + 1), "waiting")
+eq("arrêté sur un outil, écran figé : waiting", st("claude", "tool", h.WAITING_QUIET_MS + 1), "waiting")
+eq("arrêté sur un outil qui tourne encore : working", st("claude", "tool", 500), "working")
+eq("**un tour en cours, écran calme, n'est pas une attente**", st("claude", "working", 60_000), "working")
 eq("fini : idle même figé", st("claude", "idle", 60_000), "idle")
 eq("pas encore de journal : idle", st("claude", null, 0, false), "idle")
 eq("harnais illisible : unknown", st("qwen", "working", 0), "unknown")

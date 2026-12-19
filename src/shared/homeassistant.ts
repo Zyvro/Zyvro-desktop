@@ -97,8 +97,22 @@ export type AgentState = "working" | "waiting" | "idle" | "unknown"
  */
 export const WAITING_QUIET_MS = 8000
 
-/** Rien lu de ce journal ne dit qu'un tour est en cours : null. */
-export type TranscriptPhase = "working" | "idle" | null
+/**
+ * Où en est le tour : « tool », l'agent s'est arrêté sur un appel d'outil dont
+ * le résultat n'est pas revenu — c'est là, et seulement là, qu'il peut attendre
+ * une permission ou une réponse. Rien de lisible : null.
+ */
+export type TranscriptPhase = "working" | "tool" | "idle" | null
+
+/**
+ * Ce que Claude Code écrit comme un message de la personne et qui n'en est pas
+ * un : la notification d'une tâche de fond, un rappel système, la sortie d'une
+ * commande locale. Une `<task-notification>` arrivée après la fin du tour
+ * passait pour une nouvelle demande : la session était annoncée au travail,
+ * puis « waiting » puisque l'écran ne bougeait pas, et Home Assistant refusait
+ * de lui écrire (vu sur une session réelle, 19/12).
+ */
+const CLAUDE_NOT_A_PROMPT = /^(<(task-notification|system-reminder|command-|local-command|bash-|user-memory-input|user-prompt-submit-hook)|Caveat:)/
 
 function textOf(content: unknown): string {
   if (typeof content === "string") return content
@@ -141,12 +155,12 @@ export function transcriptPhase(kind: AgentKind, raw: string): TranscriptPhase {
           continue
         }
         const stop = obj.message?.stop_reason
-        phase = stop === "tool_use" || stop === null || stop === undefined ? "working" : "idle"
+        phase = stop === "tool_use" ? "tool" : stop === null || stop === undefined ? "working" : "idle"
       } else if (obj.type === "user" && obj.isMeta !== true) {
         const content = obj.message?.content
         const text = textOf(content).trimStart()
         if (text.startsWith("[Request interrupted by user")) phase = "idle"
-        else if (text.startsWith("<command-") || text.startsWith("<local-command")) continue
+        else if (CLAUDE_NOT_A_PROMPT.test(text)) continue
         else if (text || (Array.isArray(content) && content.some((b: any) => b?.type === "tool_result"))) phase = "working"
       }
       continue
@@ -156,6 +170,12 @@ export function transcriptPhase(kind: AgentKind, raw: string): TranscriptPhase {
       const type = obj.payload?.type
       if (type === "task_started") phase = "working"
       else if (type === "task_complete" || type === "turn_aborted") phase = "idle"
+    } else if (speaksCodex(kind) && obj.type === "response_item" && phase !== "idle" && phase !== null) {
+      // Dans un tour : un appel d'outil sans sa sortie, c'est là qu'une
+      // approbation peut l'arrêter.
+      const type = obj.payload?.type
+      if (type === "function_call" || type === "custom_tool_call" || type === "local_shell_call") phase = "tool"
+      else if (type === "function_call_output" || type === "custom_tool_call_output" || type === "local_shell_call_output") phase = "working"
     }
   }
   return phase
@@ -178,7 +198,10 @@ export function agentState(input: { kind: AgentKind; phase: TranscriptPhase; has
   if (!readsTranscript(input.kind)) return "unknown"
   if (!input.hasTranscript || input.phase === null) return "idle"
   if (input.phase === "idle") return "idle"
-  return input.quietMs >= WAITING_QUIET_MS ? "waiting" : "working"
+  // Un écran calme ne suffit pas : le modèle qui réfléchit sans rien dessiner,
+  // ou un harnais qui a fini sans l'écrire, n'attendent personne. Seul un appel
+  // d'outil resté sans résultat, écran figé, est une attente.
+  return input.phase === "tool" && input.quietMs >= WAITING_QUIET_MS ? "waiting" : "working"
 }
 
 /** Le dernier message de la personne et celui de l'agent, bornés. */
