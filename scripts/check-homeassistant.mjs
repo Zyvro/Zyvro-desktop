@@ -13,7 +13,7 @@
 //
 //     node scripts/check-homeassistant.mjs
 import { build } from "esbuild"
-import { mkdirSync } from "node:fs"
+import { mkdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { createRequire } from "node:module"
 
@@ -122,6 +122,16 @@ eq("prompt vide refusé", h.parseCommand({ command: "prompt", cmd_id: "abc", arg
 eq("session invalide refusée", h.parseCommand({ command: "stop", cmd_id: "abc", args: { session_id: "../x" } }), null)
 eq("commande inconnue refusée", h.parseCommand({ command: "exec", cmd_id: "abc", args: { session_id: "s" } }), null)
 eq("délais de reprise croissants et bornés", [0, 1, 2, 3, 4, 9].map(h.retryDelay), [3000, 5000, 10000, 30000, 60000, 60000])
+
+// ---- la fenêtre de connexion ----
+// En enfant de Studio, sa fermeture laissait Studio noir (macOS, plein écran).
+{
+  const main = readFileSync(path.join(ROOT, "src/main/homeassistant.ts"), "utf8")
+  const fenetre = main.slice(main.indexOf("const win = new BrowserWindow("), main.indexOf("const watch = "))
+  eq("la fenêtre de connexion n'est pas un enfant de Studio", /\bparent:/.test(fenetre), false)
+  eq("ni fermée pendant la navigation qui la prévient", /win\.close\(\)/.test(fenetre), false)
+  eq("Studio est redessiné en reprenant la main", /opener\.webContents\.invalidate\(\)/.test(fenetre), true)
+}
 
 if (failures) {
   console.error(`\n${failures} check(s) failed`)

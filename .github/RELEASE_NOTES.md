@@ -47,6 +47,13 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.99
+
+**Signing in to Home Assistant no longer leaves Studio black.** The sign-in
+window opened as a child of the Studio window; on macOS, with Studio in full
+screen, closing it left Studio unpainted until a restart. It is now a window of
+its own, and Studio is redrawn and focused when you come back.
+
 ## New in alpha.98
 
 **Home Assistant can see and instruct your agents.** *Settings › Home

@@ -230,27 +230,50 @@ export class HomeAssistantLink {
    * adresse de retour, on arrête la navigation et on prend le code : la
    * redirection ne part jamais sur le réseau.
    */
-  async login(parent: BrowserWindow | null, rawBase: unknown): Promise<HaStatus> {
+  async login(opener: BrowserWindow | null, rawBase: unknown): Promise<HaStatus> {
     await this.load()
     const base = typeof rawBase === "string" ? haBase(rawBase) : this.stored.urls[0] ?? null
     if (!base) throw new Error("Enter the address of your Home Assistant first.")
     const state = randomUUID()
     const partition = `homeassistant-login-${state}`
     const code = await new Promise<string>((resolve, reject) => {
+      // Une fenêtre indépendante, pas un enfant de Studio. En enfant (`parent`),
+      // sa fermeture laissait la fenêtre de Studio noire sur macOS — vu en
+      // revenant de la connexion, Studio en plein écran : l'enfant s'ouvre dans
+      // l'espace plein écran du parent, et le parent ne se redessine plus après
+      // son départ. Il fallait redémarrer Studio.
       const win = new BrowserWindow({
         width: 500,
         height: 760,
         title: "Sign in to Home Assistant",
-        parent: parent ?? undefined,
-        modal: false,
+        show: false,
+        center: true,
+        fullscreenable: false,
         autoHideMenuBar: true,
         webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
+      })
+      win.once("ready-to-show", () => {
+        if (!win.isDestroyed()) win.show()
       })
       let settled = false
       const finish = (error: Error | null, value?: string): void => {
         if (settled) return
         settled = true
-        if (!win.isDestroyed()) win.close()
+        // Ni fermée ni détruite pendant l'événement de navigation qui nous a
+        // prévenus : cachée tout de suite, détruite au tour suivant, une fois
+        // que Chromium a fini de traiter la navigation qu'on vient d'annuler.
+        if (!win.isDestroyed()) {
+          win.hide()
+          setTimeout(() => {
+            if (!win.isDestroyed()) win.destroy()
+          }, 50)
+        }
+        // Rendre la main à Studio, et lui demander de se redessiner.
+        if (opener && !opener.isDestroyed()) {
+          opener.webContents.invalidate()
+          opener.show()
+          opener.focus()
+        }
         if (error) reject(error)
         else resolve(value as string)
       }
