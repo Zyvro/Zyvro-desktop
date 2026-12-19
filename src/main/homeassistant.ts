@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { promises as fsp, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { bracketedPaste, parseTranscript, type AgentShellRecord, type Turn } from "../shared/agentShell"
+import { bracketedPaste, parseTranscript, recordTitle, type AgentShellRecord, type Turn } from "../shared/agentShell"
 import {
   agentState,
   haAuthorizeUrl,
@@ -22,6 +22,8 @@ import {
   type HaCommand,
   type HaSession,
   type HaStatus,
+  type HaOpenRequest,
+  matchProject,
 } from "../shared/homeassistant"
 import { readTranscript, transcriptFile, transcriptTail } from "./agentShells"
 
@@ -48,7 +50,19 @@ export type HaHost = {
   agents(): Promise<HaLiveAgent[]>
   /** Les projets ouverts, toutes fenêtres confondues. */
   projects(): { path: string; name: string }[]
+  /** Les projets récents (File › Open Recent), du plus récent au plus ancien. */
+  recent(): { path: string; name: string; openedAt: string }[]
+  /** Toutes les sessions d'agent connues d'un projet, ouvertes ou fermées. */
+  records(project: string): Promise<AgentShellRecord[]>
+  /**
+   * Faire faire à une fenêtre de Studio ce qu'on y ferait à la main : ouvrir un
+   * projet, lancer ou reprendre un agent dans son panneau Shell. Rendu quand la
+   * fenêtre l'a fait (ou refusé).
+   */
+  open(request: HaOpenWithoutId): Promise<void>
 }
+
+type HaOpenWithoutId = HaOpenRequest extends infer R ? (R extends { id: string } ? Omit<R, "id"> : never) : never
 
 export type { HaStatus }
 
@@ -682,11 +696,100 @@ export class HomeAssistantLink {
 
   // ---- les commandes ----
 
+  private knownProjects(): { path: string; name: string }[] {
+    return [...this.host.projects(), ...this.host.recent().map(({ path: p, name }) => ({ path: p, name }))]
+  }
+
+  private project(query: string): string {
+    const found = matchProject(query, this.knownProjects())
+    if ("error" in found) throw new Error(found.error)
+    return found.project.path
+  }
+
+  /** Attendre qu'une session apparaisse dans les onglets (lancée par la fenêtre). */
+  private async appeared(test: (agent: HaLiveAgent) => boolean, ms = 20_000): Promise<HaLiveAgent | null> {
+    const until = Date.now() + ms
+    while (Date.now() < until) {
+      const found = (await this.host.agents()).find(test)
+      if (found) return found
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    return null
+  }
+
+  private async runProjects(
+    command: Exclude<HaCommand, { command: "prompt" | "stop" | "read" }>
+  ): Promise<Record<string, unknown>> {
+    switch (command.command) {
+      case "projects": {
+        const open = this.host.projects()
+        const openPaths = new Set(open.map((p) => p.path))
+        return {
+          open,
+          recent: this.host
+            .recent()
+            .filter((p) => !openPaths.has(p.path))
+            .slice(0, 20)
+            .map((p) => ({ path: p.path, name: p.name, opened_at: p.openedAt })),
+        }
+      }
+      case "open_project": {
+        const project = this.project(command.args.project)
+        await this.host.open({ what: "project", project })
+        return { opened: project }
+      }
+      case "history": {
+        const project = this.project(command.args.project)
+        const live = new Set((await this.host.agents()).map((a) => a.record.id))
+        const sessions = (await this.host.records(project))
+          .filter((r) => !live.has(r.id))
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+          .slice(0, 15)
+          .map((r) => ({
+            session_id: r.id,
+            name: recordTitle(r),
+            harness: r.kind,
+            model: r.model,
+            first_prompt: r.prompt.slice(0, 200),
+            updated_at: r.updatedAt,
+          }))
+        return { project, closed_sessions: sessions }
+      }
+      case "start_session": {
+        const project = this.project(command.args.project)
+        const before = new Set((await this.host.agents()).map((a) => a.record.id))
+        await this.host.open({ what: "session", ...command.args, project })
+        const started = await this.appeared((a) => a.project === project && !before.has(a.record.id))
+        return started
+          ? { session_id: started.record.id, name: recordTitle(started.record), harness: started.record.kind, project }
+          : { started: true, project, note: "Studio opened the agent; it will appear in the session list in a moment." }
+      }
+      case "resume_session": {
+        const id = command.args.session_id
+        const already = (await this.host.agents()).find((a) => a.record.id === id)
+        if (already) return { session_id: id, name: recordTitle(already.record), already_open: true }
+        for (const known of this.knownProjects()) {
+          const record = (await this.host.records(known.path)).find((r) => r.id === id)
+          if (!record) continue
+          await this.host.open({ what: "resume", project: known.path, harness: record.kind, record: id })
+          const back = await this.appeared((a) => a.record.id === id)
+          return { session_id: id, name: recordTitle(record), project: known.path, resumed: back !== null }
+        }
+        throw new Error("No closed session with that id in the open or recent projects. Use zyvro_list_closed_sessions first.")
+      }
+    }
+  }
+
   private async run(command: HaCommand): Promise<void> {
     const reply = (ok: boolean, payload: { result?: unknown; error?: string }): void => {
       if (this.socket) this.send({ type: "zyvro/reply", cmd_id: command.cmd_id, ok, ...payload })
     }
     try {
+      if (command.command !== "prompt" && command.command !== "stop" && command.command !== "read") {
+        reply(true, { result: await this.runProjects(command) })
+        this.poke()
+        return
+      }
       const agents = await this.host.agents()
       const agent = agents.find((a) => a.record.id === command.args.session_id)
       if (!agent) throw new Error("That agent session is not open in Zyvro Studio anymore.")

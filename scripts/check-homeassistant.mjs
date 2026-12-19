@@ -133,6 +133,29 @@ eq("commande prompt valide", h.parseCommand({ command: "prompt", cmd_id: "abc", 
 eq("prompt vide refusé", h.parseCommand({ command: "prompt", cmd_id: "abc", args: { session_id: "s-1", text: "\x1b\x03" } }), null)
 eq("session invalide refusée", h.parseCommand({ command: "stop", cmd_id: "abc", args: { session_id: "../x" } }), null)
 eq("commande inconnue refusée", h.parseCommand({ command: "exec", cmd_id: "abc", args: { session_id: "s" } }), null)
+// ---- projets et nouvelles sessions ----
+const P = [
+  { path: "/Users/j/project/Zyvro", name: "Zyvro" },
+  { path: "/Users/j/project/golf", name: "golf" },
+  { path: "/Users/j/project/golf-assets", name: "golf-assets" },
+  { path: "/Users/j/old/Zyvro", name: "Zyvro" },
+]
+eq("projet par chemin exact", h.matchProject("/Users/j/old/Zyvro", P), { project: P[3] })
+eq("projet par nom exact, même s'il en contient un autre", h.matchProject("golf", P), { project: P[1] })
+eq("projet par nom, casse ignorée", h.matchProject("GOLF-ASSETS", P), { project: P[2] })
+eq("deux projets du même nom : on demande lequel", "error" in h.matchProject("zyvro", P), true)
+eq("**un chemin inconnu n'est jamais ouvert**", "error" in h.matchProject("/etc", P), true)
+eq(
+  "start_session validé",
+  h.parseCommand({ command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "Codex", prompt: "go\x1b", name: "a\nb" } }),
+  { command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "codex", model: null, prompt: "go", name: "a b" } }
+)
+eq("start_session : harnais inconnu refusé", h.parseCommand({ command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "bash" } }), null)
+eq("start_session : modèle douteux ignoré", h.parseCommand({ command: "start_session", cmd_id: "c1", args: { project: "golf", model: "x; rm" } }).args.model, null)
+eq("open_project sans projet refusé", h.parseCommand({ command: "open_project", cmd_id: "c1", args: {} }), null)
+eq("projects sans argument", h.parseCommand({ command: "projects", cmd_id: "c1" }), { command: "projects", cmd_id: "c1", args: {} })
+eq("resume_session : id douteux refusé", h.parseCommand({ command: "resume_session", cmd_id: "c1", args: { session_id: "../x" } }), null)
+
 eq("délais de reprise croissants et bornés", [0, 1, 2, 3, 4, 9].map(h.retryDelay), [3000, 5000, 10000, 30000, 60000, 60000])
 
 // ---- la fenêtre de connexion ----

@@ -27,7 +27,7 @@ import type { AgentKind, ModelChoices } from "../shared/harness"
 import type { AgentSettings, SkillCatalog, SkillPack } from "../shared/skills"
 import type { AgentShellRecord, NativeSpec } from "../shared/agentShell"
 import type { MenuNode } from "../shared/menuTree"
-import type { HaStatus } from "../shared/homeassistant"
+import type { HaOpenRequest, HaStatus } from "../shared/homeassistant"
 export type { AgentShellRecord, NativeSpec }
 export type { AgentKind }
 export type { HaStatus }
@@ -612,6 +612,10 @@ const api = {
     disconnect: (): Promise<HaStatus> => invoke("homeassistant:disconnect"),
     logout: (): Promise<HaStatus> => invoke("homeassistant:logout"),
     onChanged: (cb: (status: HaStatus) => void): Unsubscribe => on("homeassistant:changed", cb),
+    /** Home Assistant demande d'ouvrir un projet ou un agent dans cette fenêtre. */
+    onOpen: (cb: (request: HaOpenRequest) => void): Unsubscribe => on("homeassistant:open", cb),
+    /** Dire au principal que c'est fait, ou pourquoi ça ne l'est pas. */
+    opened: (id: string, error: string | null): Promise<void> => invoke("homeassistant:opened", id, error),
   },
   // Le bouton bug : envoyer un rapport, et savoir s'il y a des erreurs à dire.
   bug: {

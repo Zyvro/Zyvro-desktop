@@ -10,7 +10,7 @@
 // (Zyvro/Zyvro-homeassistant) et parle le même protocole, numéroté ici.
 
 import { parseTranscript, recordTitle, type AgentShellRecord, type Turn } from "./agentShell"
-import { speaksCodex, type AgentKind } from "./harness"
+import { isAgentKind, speaksCodex, type AgentKind } from "./harness"
 
 export const HA_PROTOCOL = 1
 
@@ -319,26 +319,98 @@ export type HaCommand =
   | { command: "prompt"; cmd_id: string; args: { session_id: string; text: string } }
   | { command: "stop"; cmd_id: string; args: { session_id: string } }
   | { command: "read"; cmd_id: string; args: { session_id: string; turns: number } }
+  | { command: "projects"; cmd_id: string; args: Record<string, never> }
+  | { command: "open_project"; cmd_id: string; args: { project: string } }
+  | { command: "history"; cmd_id: string; args: { project: string } }
+  | { command: "start_session"; cmd_id: string; args: { project: string; harness: AgentKind | null; model: string | null; prompt: string; name: string } }
+  | { command: "resume_session"; cmd_id: string; args: { session_id: string } }
+
+const ID = /^[\w-]{1,80}$/
+
+function textArg(value: unknown, max: number): string {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, max) : ""
+}
 
 /** Une commande reçue par l'abonnement, validée ; null si elle n'a pas de sens. */
 export function parseCommand(event: unknown): HaCommand | null {
   if (!event || typeof event !== "object") return null
   const e = event as { command?: unknown; cmd_id?: unknown; args?: unknown }
-  if (typeof e.cmd_id !== "string" || !/^[\w-]{1,80}$/.test(e.cmd_id)) return null
+  if (typeof e.cmd_id !== "string" || !ID.test(e.cmd_id)) return null
+  const cmd_id = e.cmd_id
   const args = (e.args && typeof e.args === "object" ? e.args : {}) as Record<string, unknown>
-  const sessionId = typeof args.session_id === "string" && /^[\w-]{1,80}$/.test(args.session_id) ? args.session_id : null
-  if (!sessionId) return null
-  if (e.command === "prompt") {
-    const text = cleanPrompt(args.text)
-    return text ? { command: "prompt", cmd_id: e.cmd_id, args: { session_id: sessionId, text } } : null
+  const sessionId = typeof args.session_id === "string" && ID.test(args.session_id) ? args.session_id : null
+  // Un projet se nomme par son chemin ou son nom : Studio le cherche parmi les
+  // projets ouverts et récents, jamais ailleurs (`matchProject`).
+  const project = textArg(args.project, 500)
+
+  switch (e.command) {
+    case "prompt": {
+      const text = cleanPrompt(args.text)
+      return sessionId && text ? { command: "prompt", cmd_id, args: { session_id: sessionId, text } } : null
+    }
+    case "stop":
+      return sessionId ? { command: "stop", cmd_id, args: { session_id: sessionId } } : null
+    case "read":
+      return sessionId ? { command: "read", cmd_id, args: { session_id: sessionId, turns: typeof args.turns === "number" ? args.turns : 6 } } : null
+    case "projects":
+      return { command: "projects", cmd_id, args: {} }
+    case "open_project":
+      return project ? { command: "open_project", cmd_id, args: { project } } : null
+    case "history":
+      return project ? { command: "history", cmd_id, args: { project } } : null
+    case "start_session": {
+      if (!project) return null
+      const harness = typeof args.harness === "string" && args.harness.trim() ? args.harness.trim().toLowerCase() : null
+      if (harness !== null && !isAgentKind(harness)) return null
+      const model = textArg(args.model, 120)
+      return {
+        command: "start_session",
+        cmd_id,
+        args: {
+          project,
+          harness: harness as AgentKind | null,
+          model: model && /^[\w.:/@+-]+$/.test(model) ? model : null,
+          prompt: cleanPrompt(args.prompt),
+          name: textArg(args.name, 60),
+        },
+      }
+    }
+    case "resume_session":
+      return sessionId ? { command: "resume_session", cmd_id, args: { session_id: sessionId } } : null
+    default:
+      return null
   }
-  if (e.command === "stop") return { command: "stop", cmd_id: e.cmd_id, args: { session_id: sessionId } }
-  if (e.command === "read") {
-    const turns = typeof args.turns === "number" ? args.turns : 6
-    return { command: "read", cmd_id: e.cmd_id, args: { session_id: sessionId, turns } }
-  }
-  return null
 }
+
+export type KnownProject = { path: string; name: string }
+
+/**
+ * Le projet que désigne `query` parmi ceux qu'on connaît (ouverts, récents) :
+ * son chemin exact, sinon son nom, sinon un nom qui le contient — à condition
+ * qu'un seul corresponde. Jamais un chemin qu'on ne connaît pas : Home
+ * Assistant n'ouvre pas n'importe quel dossier du Mac.
+ */
+export function matchProject(query: string, known: KnownProject[]): { project: KnownProject } | { error: string } {
+  const q = query.trim()
+  const unique = [...new Map(known.map((p) => [p.path, p])).values()]
+  const exact = unique.find((p) => p.path === q)
+  if (exact) return { project: exact }
+  const needle = q.replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.toLocaleLowerCase() ?? ""
+  if (!needle) return { error: "Name a project." }
+  const byName = unique.filter((p) => p.name.toLocaleLowerCase() === needle)
+  if (byName.length === 1) return { project: byName[0] }
+  const loose = byName.length ? byName : unique.filter((p) => p.name.toLocaleLowerCase().includes(needle))
+  if (loose.length === 1) return { project: loose[0] }
+  const names = unique.slice(0, 20).map((p) => p.name).join(", ")
+  if (loose.length > 1) return { error: `Several projects match "${q}": ${loose.map((p) => p.path).join(", ")}.` }
+  return { error: `No open or recent project matches "${q}". Known projects: ${names || "none"}.` }
+}
+
+/** Ce que la fenêtre doit faire pour Home Assistant (main → rendu). */
+export type HaOpenRequest =
+  | { id: string; what: "project"; project: string }
+  | { id: string; what: "session"; project: string; harness: AgentKind | null; model: string | null; prompt: string; name: string }
+  | { id: string; what: "resume"; project: string; harness: AgentKind; record: string }
 
 /** Combien attendre avant de réessayer, après `failures` échecs de suite. */
 export function retryDelay(failures: number): number {

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, screen, session, shell } from "electron"
 import path from "node:path"
-import { askHost, browserHost, registerIpc, disposeWorkspace, workspaceFor } from "./ipc"
+import { askHost, browserHost, registerIpc, disposeWorkspace, setStudioOpener, workspaceFor } from "./ipc"
 import { startShotsServer } from "./shots"
 import { BROWSER_PARTITION, noteRequest } from "./browser"
 import { loadRecents, loadSession, recentFiles } from "./recents"
@@ -802,6 +802,7 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     registerIpc(buildMenu)
+    setStudioOpener(openStudio)
     buildMenu()
     // Open Recent montre les fichiers du projet de la fenêtre au premier plan.
     app.on("browser-window-focus", () => buildMenu())

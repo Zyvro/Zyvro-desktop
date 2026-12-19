@@ -47,6 +47,16 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.101
+
+**Home Assistant can open projects and start agents.** With the Zyvro Studio
+integration updated, your assistant can list your open and recent projects,
+open one, start a new agent in it (Claude, Codex… with a first instruction if
+you give one), and resume an earlier session of a project. Studio does exactly
+what the same clicks would: the project opens in a tab, the agent in the Shell
+panel. A new agent always uses the permission level you chose in Studio, and
+only projects already open or in *Open Recent* can be opened.
+
 ## New in alpha.100
 
 **Home Assistant no longer sees finished agents as waiting.** A background-task

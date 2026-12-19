@@ -58,6 +58,7 @@ import { sanitizeAgentSettings } from "../shared/settings"
 import { skillCatalogPrompt, skillEnabled } from "../shared/skills"
 import * as agentShells from "./agentShells"
 import { HomeAssistantLink, type HaLiveAgent } from "./homeassistant"
+import type { HaOpenRequest } from "../shared/homeassistant"
 import { hostedAlive, hostedGateway, hostReady, stopHosted } from "./ptyHostClient"
 import { codexMcpArgs, mcpAvailable, mcpServers, mcpTokenEnv, writeMcpConfig } from "./mcp"
 import {
@@ -336,6 +337,15 @@ const workspaces = new WeakMap<BrowserWindow, Workspace>()
 /** Le lien vers Home Assistant, créé par registerIpc. */
 let homeAssistant: HomeAssistantLink | null = null
 
+/** Les demandes de Home Assistant que la fenêtre n'a pas encore faites, par id. */
+const haRequests = new Map<string, (error: string | null) => void>()
+
+/** Ouvrir une fenêtre de Studio quand il n'y en a plus (index.ts le fournit). */
+let studioOpener: (() => BrowserWindow) | null = null
+export function setStudioOpener(open: () => BrowserWindow): void {
+  studioOpener = open
+}
+
 /** Prévenir le lien qu'une session d'agent s'est ouverte ou fermée. */
 export function pokeHomeAssistant(): void {
   homeAssistant?.poke()
@@ -548,6 +558,42 @@ export function registerIpc(onRecents?: () => void): void {
       for (const win of studioWindows()) for (const p of workspaces.get(win)?.list() ?? []) seen.set(p.project, p.name)
       return [...seen].map(([projectPath, name]) => ({ path: projectPath, name }))
     },
+    recent: () => loadRecents(),
+    records: (project) => agentShells.load(path.join(app.getPath("userData"), "agent-shells"), project).catch(() => []),
+    open: async (request) => {
+      // La fenêtre qui a déjà ce projet, sinon celle au premier plan, sinon la
+      // première ; aucune : on en ouvre une, comme l'icône de capture le fait.
+      const candidates = studioWindows()
+      let win =
+        candidates.find((w) => workspaces.get(w)?.list().some((p) => p.project === request.project)) ??
+        candidates.find((w) => w.isFocused()) ??
+        candidates[0]
+      if (!win) {
+        if (!studioOpener) throw new Error("Zyvro Studio has no window open on the Mac.")
+        win = studioOpener()
+      }
+      if (win.webContents.isLoading()) await new Promise<void>((resolve) => win!.webContents.once("did-finish-load", () => resolve()))
+      const id = randomUUID()
+      const done = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          haRequests.delete(id)
+          reject(new Error("Zyvro Studio's window did not answer in time."))
+        }, 60_000)
+        haRequests.set(id, (error) => {
+          clearTimeout(timer)
+          haRequests.delete(id)
+          if (error) reject(new Error(error))
+          else resolve()
+        })
+      })
+      win.webContents.send("homeassistant:open", { id, ...request } as HaOpenRequest)
+      await done
+    },
+  })
+  // La fenêtre dit qu'elle a fait (ou pas pu faire) ce que Home Assistant demandait.
+  ipcMain.handle("homeassistant:opened", (_event, id: unknown, error: unknown) => {
+    if (typeof id !== "string") return
+    haRequests.get(id)?.(typeof error === "string" && error ? error.slice(0, 500) : null)
   })
   const ha = homeAssistant
   ha.onChange(() => {
