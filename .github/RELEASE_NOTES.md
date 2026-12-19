@@ -47,6 +47,15 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.100
+
+**Home Assistant no longer sees finished agents as waiting.** A background-task
+notification that Claude Code writes after a turn ends was read as a new
+request, so an idle session showed as *waiting for you* and the assistant
+refused to write to it. Such notifications no longer count, and *waiting* now
+means what it says: the agent stopped on a tool call (a permission, a question)
+and its screen froze.
+
 ## New in alpha.99
 
 **Signing in to Home Assistant no longer leaves Studio black.** The sign-in
