@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import * as Menu from "@radix-ui/react-dropdown-menu"
-import { Bookmark, Check, ChevronDown, ChevronRight, Plug, Sparkles, TerminalSquare } from "lucide-react"
+import { Bookmark, Check, ChevronDown, ChevronRight, History, Plug, Sparkles, TerminalSquare } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { EFFORTS, launchProfiles, supportsEffort, type AgentProfile, type Effort } from "../../shared/agentShell"
 import { HARNESSES, type AgentKind } from "../../shared/harness"
@@ -156,6 +156,22 @@ export function AgentLauncher(): JSX.Element {
     )
   }
 
+  // Reprendre une session du harnais par son identifiant : ce qu'on faisait
+  // jusque-là en ouvrant un shell pour taper `claude --resume <id>` soi-même,
+  // sans la permission, le modèle ni les outils de Zyvro.
+  const resumeById = async (): Promise<void> => {
+    const id = await askName({
+      title: `Resume a ${HARNESSES[state.kind].name} session`,
+      label: "Session ID",
+      confirmLabel: "Resume",
+    })
+    const clean = id?.trim()
+    if (!clean) return
+    useWorkspace.getState().setPanel("terminal", true)
+    askAgent({ ...launcherSpec(""), sessionId: clean })
+    setLauncher({ name: "" })
+  }
+
   const saveProfile = async (): Promise<void> => {
     const name = await askName({
       title: "Save agent configuration",
@@ -237,6 +253,16 @@ export function AgentLauncher(): JSX.Element {
         >
           <TerminalSquare className="h-3.5 w-3.5" />
           Empty
+        </button>
+        <button
+          type="button"
+          disabled={!present}
+          onClick={() => void resumeById()}
+          className={`flex ${BOX} items-center gap-1.5 rounded-md border border-white/[0.1] px-2.5 text-[12px] text-foreground transition-colors hover:bg-white/[0.08] disabled:opacity-40`}
+          title="Resume an existing session of this agent from its session ID (what claude --resume or codex resume take)"
+        >
+          <History className="h-3.5 w-3.5" />
+          Resume…
         </button>
       </div>
 

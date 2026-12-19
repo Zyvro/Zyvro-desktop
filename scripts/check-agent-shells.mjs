@@ -584,6 +584,22 @@ const line = (kind, over = {}) => mod.nativeArgs({ ...base, kind, ...over })
   check("le panneau de conversation ne propose que ce qu'il sait lire", /<HarnessPicker chatOnly/.test(picker))
 }
 
+// ---- reprendre une session du harnais par son identifiant ----------------
+{
+  const ok = mod.sanitizeSpec({ kind: "claude", sessionId: " 09913d74-b131-44ad-b8a1-e86539505536 " })
+  check("**un identifiant de session collé est gardé, espaces retirés**", ok.sessionId === "09913d74-b131-44ad-b8a1-e86539505536")
+  check(
+    "et ce qui n'est pas un identifiant ne part pas sur la ligne de commande",
+    mod.sanitizeSpec({ kind: "claude", sessionId: "x; rm -rf ~" }).sessionId === null && mod.sanitizeSpec({ kind: "claude", sessionId: "../a" }).sessionId === null
+  )
+  const ipc = readFileSync(path.join(ROOT, "src/main/ipc.ts"), "utf8")
+  check(
+    "**une session claude introuvable n'est pas recréée en silence**",
+    /given && kind === "claude" && !agentShells\.claudeSessionExists\(given\)/.test(ipc) && /throw new Error\(`No Claude Code session/.test(ipc)
+  )
+  check("**une session déjà dans la liste est reprise, pas doublée**", /item\.sessionId === asked\.sessionId/.test(ipc))
+}
+
 console.log(
   failures === 0
     ? "\nUn agent est un shell, avec tout ce qu'on a réglé, et sa session se rouvre."

@@ -1786,7 +1786,12 @@ export function registerIpc(onRecents?: () => void): void {
     // Reprendre : la configuration et la session viennent de l'enregistrement,
     // pas de la fenêtre. Une session rouverte demain garde sa permission.
     const known = await agentShells.load(dir, root)
-    const previous = asked.resume ? known.find((item) => item.id === asked.resume) : undefined
+    // Une session du harnais donnée à la main et déjà dans la liste de ce projet :
+    // c'est la reprise de cet enregistrement, pas un second onglet sur le même fil.
+    const sameSession = !asked.resume && asked.sessionId
+      ? known.find((item) => item.kind === asked.kind && item.sessionId === asked.sessionId)
+      : undefined
+    const previous = asked.resume ? known.find((item) => item.id === asked.resume) : sameSession
     if (asked.resume && !previous) throw new Error("That agent session is no longer in the list.")
     if (previous) {
       const live = ws.terminals.byAgentShell(previous.id)
@@ -1875,9 +1880,16 @@ export function registerIpc(onRecents?: () => void): void {
 
     // ---- la session
     const fromChat = !previous && spec.conversation ? ws.agent.sessionFor(kind, spec.conversation) : null
-    let sessionId = previous?.sessionId ?? (sessionIdOk(fromChat) ? fromChat : null)
+    // Donnée à la main (« Resume a session… ») : c'est elle, avant le fil du chat.
+    const given = !previous && spec.sessionId ? spec.sessionId : null
+    let sessionId = previous?.sessionId ?? given ?? (sessionIdOk(fromChat) ? fromChat : null)
     let assign = false
     let notice = ""
+    if (given && kind === "claude" && !agentShells.claudeSessionExists(given)) {
+      // Repartir à neuf sous cet identifiant ferait croire à une reprise qui n'a
+      // pas eu lieu : on le dit plutôt.
+      throw new Error(`No Claude Code session ${given} was found on this Mac (~/.claude/projects).`)
+    }
     if (kind === "claude") {
       if (!(sessionId && agentShells.claudeSessionExists(sessionId))) {
         // Pas de journal : rien à reprendre. Neuve, avec cet identifiant — on le

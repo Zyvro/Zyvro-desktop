@@ -206,6 +206,13 @@ export type NativeSpec = {
    * enregistrement dont le principal lit le transcript pour en faire un briefing.
    */
   handoff: string | null
+  /**
+   * La session du harnais à reprendre, donnée à la main : l'identifiant que
+   * `claude --resume` ou `codex resume` attendent. Pour reprendre dans Studio
+   * une conversation commencée ailleurs (un autre terminal, une autre machine
+   * synchronisée) sans ouvrir un shell pour taper la commande soi-même.
+   */
+  sessionId?: string | null
 }
 
 export function sanitizeSpec(raw: unknown): NativeSpec | null {
@@ -228,6 +235,7 @@ export function sanitizeSpec(raw: unknown): NativeSpec | null {
     conversation: typeof r.conversation === "string" && r.conversation ? r.conversation.slice(0, 200) : null,
     submit: r.submit === true,
     handoff: typeof r.handoff === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(r.handoff) ? r.handoff : null,
+    sessionId: typeof r.sessionId === "string" && sessionIdOk(r.sessionId.trim()) ? r.sessionId.trim() : null,
   }
 }
 
