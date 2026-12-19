@@ -27,8 +27,10 @@ import type { AgentKind, ModelChoices } from "../shared/harness"
 import type { AgentSettings, SkillCatalog, SkillPack } from "../shared/skills"
 import type { AgentShellRecord, NativeSpec } from "../shared/agentShell"
 import type { MenuNode } from "../shared/menuTree"
+import type { HaStatus } from "../shared/homeassistant"
 export type { AgentShellRecord, NativeSpec }
 export type { AgentKind }
+export type { HaStatus }
 
 // Les formes de la recherche traversent le pont : elles sont redites ici parce
 // que le rendu ne peut pas importer un module du processus principal, et la
@@ -597,6 +599,19 @@ const api = {
     chooseFolder: (): Promise<CaptureSettingsView> => invoke("capture:choose-folder"),
     /** Lancer une capture (image) ou un enregistrement (vidéo), sans l'icône. */
     start: (kind: "image" | "video"): Promise<boolean> => invoke("capture:start", kind),
+  },
+  // Home Assistant (main/homeassistant) : le lien que la personne allume.
+  homeAssistant: {
+    status: (): Promise<HaStatus> => invoke("homeassistant:status"),
+    configure: (patch: { urls?: string[]; autoConnect?: boolean }): Promise<HaStatus> => invoke("homeassistant:configure", patch),
+    /** Se connecter avec son compte Home Assistant, dans une fenêtre à part. */
+    login: (base: string): Promise<HaStatus> => invoke("homeassistant:login", base),
+    /** Ou un jeton longue durée créé dans le profil de Home Assistant. */
+    useToken: (token: string): Promise<HaStatus> => invoke("homeassistant:token", token),
+    connect: (): Promise<HaStatus> => invoke("homeassistant:connect"),
+    disconnect: (): Promise<HaStatus> => invoke("homeassistant:disconnect"),
+    logout: (): Promise<HaStatus> => invoke("homeassistant:logout"),
+    onChanged: (cb: (status: HaStatus) => void): Unsubscribe => on("homeassistant:changed", cb),
   },
   // Le bouton bug : envoyer un rapport, et savoir s'il y a des erreurs à dire.
   bug: {

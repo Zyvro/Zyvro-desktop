@@ -10,6 +10,7 @@ import {
   sessionIdOk,
   type AgentShellRecord,
 } from "../shared/agentShell"
+import { speaksCodex, type AgentKind } from "../shared/harness"
 
 // Les sessions d'agent natif, gardées entre deux lancements de l'application.
 //
@@ -308,4 +309,42 @@ export function readTranscript(kind: string, id: string, env: NodeJS.ProcessEnv 
     return null
   }
   return null
+}
+
+/**
+ * Le fichier du journal de cette session, quand on sait où il est (claude,
+ * codex), sinon null. Pour qui le relit souvent (main/homeassistant) : il
+ * retient le chemin et ne relit que ce qui a changé.
+ */
+export function transcriptFile(kind: string, id: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!sessionIdOk(id)) return null
+  try {
+    if (kind === "claude") {
+      const root = path.join(configDir(env, "CLAUDE_CONFIG_DIR", ".claude"), "projects")
+      for (const name of readdirSync(root)) {
+        const file = path.join(root, name, `${id}.jsonl`)
+        if (existsSync(file)) return file
+      }
+      return null
+    }
+    if (speaksCodex(kind as AgentKind)) return codexRollouts(env).find((c) => c.file.includes(id))?.file ?? null
+  } catch {
+    return null
+  }
+  return null
+}
+
+/** La fin d'un journal, `bytes` au plus, sans la première ligne coupée. */
+export function transcriptTail(file: string, bytes: number): string {
+  const size = statSync(file).size
+  const fd = openSync(file, "r")
+  try {
+    const length = Math.min(size, bytes)
+    const buffer = Buffer.alloc(length)
+    readSync(fd, buffer, 0, length, size - length)
+    const text = buffer.toString("utf8")
+    return size > length ? text.slice(text.indexOf("\n") + 1) : text
+  } finally {
+    closeSync(fd)
+  }
 }

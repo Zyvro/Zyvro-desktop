@@ -91,6 +91,11 @@ type Session = {
   /** Vrai dès qu'on a décidé de sa fin : l'arrêt qui suit n'est plus un événement. */
   ending?: boolean
   stopPaste?: () => void
+  /**
+   * Quand ce shell a écrit pour la dernière fois. Un agent qui ne redessine
+   * plus son écran au milieu d'un tour attend quelqu'un (shared/homeassistant).
+   */
+  lastOutputAt?: number
   /** Ce qui a été écrit et n'est pas encore parti vers la fenêtre. */
   pending?: string
   flush?: ReturnType<typeof setTimeout>
@@ -235,6 +240,7 @@ export class Terminals {
   private remember(id: string, data: string): void {
     const session = this.sessions.get(id)
     if (!session) return
+    session.lastOutputAt = Date.now()
     session.seen += data
     if (session.seen.length <= SHELL_MAX_BYTES) return
     const trop = session.seen.length - SHELL_MAX_BYTES
@@ -335,6 +341,18 @@ export class Terminals {
     const session = this.sessions.get(id)
     if (session) session.ending = true
     this.drop(id)?.pty.kill()
+  }
+
+  /**
+   * Les sessions d'agent vivantes de cette fenêtre, tous projets confondus,
+   * avec le silence de leur écran : ce que Home Assistant voit.
+   */
+  agentShellSessions(now = Date.now()): { id: string; agentShell: string; cwd: string; quietMs: number }[] {
+    return [...this.sessions.values()].flatMap((session) =>
+      session.agentShell
+        ? [{ id: session.id, agentShell: session.agentShell, cwd: session.cwd, quietMs: now - (session.lastOutputAt ?? 0) }]
+        : []
+    )
   }
 
   /** Le shell vivant qui incarne cette session d'agent, s'il y en a un. */

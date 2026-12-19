@@ -1,0 +1,324 @@
+// Home Assistant : ce que Studio lui dit et comment il le calcule. Pur, sans
+// Electron ni réseau, vérifié par `scripts/check-homeassistant.mjs`.
+//
+// Le sens de la connexion est voulu : c'est Studio qui va à Home Assistant
+// (son websocket standard, `/api/websocket`), jamais l'inverse. Rien n'écoute
+// sur le Mac, il n'y a pas de port à ouvrir ni de pare-feu qui demande quoi
+// que ce soit, et le Mac qui part de la maison n'expose rien : la personne
+// allume le lien quand elle veut, il passe par l'adresse locale ou par Nabu
+// Casa. L'intégration côté Home Assistant vit dans son propre dépôt
+// (Zyvro/Zyvro-homeassistant) et parle le même protocole, numéroté ici.
+
+import { parseTranscript, recordTitle, type AgentShellRecord, type Turn } from "./agentShell"
+import { speaksCodex, type AgentKind } from "./harness"
+
+export const HA_PROTOCOL = 1
+
+// L'identité OAuth de Studio auprès de Home Assistant.
+//
+// Home Assistant suit IndieAuth : un client est une URL, et l'adresse de retour
+// est acceptée sans rien aller chercher quand elle est sur le même hôte que
+// cette URL (homeassistant/components/auth/indieauth.py, `verify_redirect_uri`).
+// Aucune page n'a donc besoin d'exister sur zyv.ro : la fenêtre de connexion
+// intercepte la redirection avant qu'elle parte, et le code ne quitte jamais
+// le Mac. Le nom est celui que Home Assistant affiche dans la liste des
+// jetons de rafraîchissement du profil, d'où on le révoque.
+export const HA_CLIENT_ID = "https://zyv.ro/studio/homeassistant"
+export const HA_REDIRECT_URI = "https://zyv.ro/studio/homeassistant/callback"
+
+/**
+ * Une adresse de Home Assistant telle qu'on la garde : schéma, hôte et port,
+ * sans chemin. Ce qu'on colle vient souvent de la barre d'adresse — la page de
+ * connexion de Nabu Casa et ses trois kilomètres de paramètres —, on n'en
+ * garde que l'origine. Null si ce n'est pas une adresse http(s).
+ */
+export function haBase(raw: string): string | null {
+  const text = raw.trim()
+  if (!text) return null
+  let url: URL
+  try {
+    url = new URL(/^[a-z]+:\/\//i.test(text) ? text : `http://${text}`)
+  } catch {
+    return null
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null
+  if (!url.hostname || url.username || url.password) return null
+  return url.origin
+}
+
+/** Le websocket de Home Assistant à cette adresse. */
+export function haWebsocket(base: string): string {
+  const url = new URL(base)
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+  url.pathname = "/api/websocket"
+  return url.toString()
+}
+
+/** La page de connexion OAuth de Home Assistant, pour Studio. */
+export function haAuthorizeUrl(base: string, state: string): string {
+  const url = new URL("/auth/authorize", base)
+  url.searchParams.set("response_type", "code")
+  url.searchParams.set("client_id", HA_CLIENT_ID)
+  url.searchParams.set("redirect_uri", HA_REDIRECT_URI)
+  url.searchParams.set("state", state)
+  return url.toString()
+}
+
+/**
+ * Le code que porte une adresse de retour, si c'est bien la nôtre et le bon
+ * `state`. Une redirection vers ailleurs, ou un `state` qui n'est pas celui
+ * qu'on a envoyé, ne donne rien : c'est quelqu'un d'autre qui répond.
+ */
+export function haCallbackCode(url: string, state: string): string | null {
+  if (!url.startsWith(HA_REDIRECT_URI)) return null
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (`${parsed.origin}${parsed.pathname}` !== HA_REDIRECT_URI) return null
+  if (parsed.searchParams.get("state") !== state) return null
+  const code = parsed.searchParams.get("code")
+  return code && /^[\w.-]{8,512}$/.test(code) ? code : null
+}
+
+// ---- ce que l'agent est en train de faire ------------------------------------------------
+
+export type AgentState = "working" | "waiting" | "idle" | "unknown"
+
+/**
+ * Au-delà de ce silence, un agent dont le tour n'est pas fini attend quelqu'un.
+ *
+ * Claude et codex redessinent leur écran tant qu'ils travaillent (le compteur,
+ * l'animation), même pendant une commande longue. Quand ils s'arrêtent sur une
+ * demande de permission ou une question, l'écran se fige. Huit secondes : plus
+ * long que n'importe quel trou de dessin mesuré, assez court pour prévenir vite.
+ */
+export const WAITING_QUIET_MS = 8000
+
+/** Rien lu de ce journal ne dit qu'un tour est en cours : null. */
+export type TranscriptPhase = "working" | "idle" | null
+
+function textOf(content: unknown): string {
+  if (typeof content === "string") return content
+  if (!Array.isArray(content)) return ""
+  return content
+    .filter((b) => b && typeof b === "object" && (b as { type?: unknown }).type === "text")
+    .map((b) => String((b as { text?: unknown }).text ?? ""))
+    .join("\n")
+}
+
+/**
+ * Où en est le tour, d'après la fin du journal du harnais.
+ *
+ * Claude : un tour finit par un message de l'assistant arrêté pour de bon
+ * (`end_turn`…) ou par la ligne `system/turn_duration` qu'il écrit après ; un
+ * message de la personne, un résultat d'outil ou un appel d'outil veulent dire
+ * qu'il continue. Une interruption (Échap) est écrite comme un message de la
+ * personne « [Request interrupted by user] » : le tour est fini.
+ *
+ * Codex : `task_started` et `task_complete` (ou `turn_aborted`) encadrent le
+ * tour, on prend le dernier des deux.
+ */
+export function transcriptPhase(kind: AgentKind, raw: string): TranscriptPhase {
+  let phase: TranscriptPhase = null
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue
+    let obj: Record<string, any>
+    try {
+      obj = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!obj || typeof obj !== "object" || obj.isSidechain === true) continue
+
+    if (kind === "claude") {
+      if (obj.type === "system" && obj.subtype === "turn_duration") phase = "idle"
+      else if (obj.type === "assistant") {
+        if (obj.isApiErrorMessage === true) {
+          phase = "idle"
+          continue
+        }
+        const stop = obj.message?.stop_reason
+        phase = stop === "tool_use" || stop === null || stop === undefined ? "working" : "idle"
+      } else if (obj.type === "user" && obj.isMeta !== true) {
+        const content = obj.message?.content
+        const text = textOf(content).trimStart()
+        if (text.startsWith("[Request interrupted by user")) phase = "idle"
+        else if (text.startsWith("<command-") || text.startsWith("<local-command")) continue
+        else if (text || (Array.isArray(content) && content.some((b: any) => b?.type === "tool_result"))) phase = "working"
+      }
+      continue
+    }
+
+    if (speaksCodex(kind) && obj.type === "event_msg") {
+      const type = obj.payload?.type
+      if (type === "task_started") phase = "working"
+      else if (type === "task_complete" || type === "turn_aborted") phase = "idle"
+    }
+  }
+  return phase
+}
+
+/** Les harnais dont Studio sait lire le journal. */
+export function readsTranscript(kind: AgentKind): boolean {
+  return kind === "claude" || speaksCodex(kind)
+}
+
+/**
+ * L'état qu'on annonce : le journal dit si un tour est en cours, le silence de
+ * l'écran dit s'il attend quelqu'un.
+ *
+ * Sans journal lisible (un harnais qu'on ne sait pas lire), on ne devine pas :
+ * « unknown ». Un journal pas encore écrit — la session ouverte, rien envoyé —
+ * c'est un agent au repos.
+ */
+export function agentState(input: { kind: AgentKind; phase: TranscriptPhase; hasTranscript: boolean; quietMs: number }): AgentState {
+  if (!readsTranscript(input.kind)) return "unknown"
+  if (!input.hasTranscript || input.phase === null) return "idle"
+  if (input.phase === "idle") return "idle"
+  return input.quietMs >= WAITING_QUIET_MS ? "waiting" : "working"
+}
+
+/** Le dernier message de la personne et celui de l'agent, bornés. */
+export function lastExchange(turns: Turn[], limit = 600): { user: string; assistant: string } {
+  const clip = (text: string): string => {
+    const t = text.trim()
+    return t.length > limit ? `${t.slice(0, limit - 1)}…` : t
+  }
+  let user = ""
+  let assistant = ""
+  for (let i = turns.length - 1; i >= 0 && (!user || !assistant); i--) {
+    const turn = turns[i]
+    if (!user && turn.role === "user") user = clip(turn.text)
+    if (!assistant && turn.role === "assistant") assistant = clip(turn.text)
+  }
+  return { user, assistant }
+}
+
+/** Les derniers échanges, pour `read`. */
+export function recentTurns(kind: AgentKind, raw: string, count: number): Turn[] {
+  const n = Math.max(1, Math.min(30, Math.floor(count) || 6))
+  const turns = parseTranscript(kind, raw)
+  // Un « échange » commence à un message de la personne : on remonte jusqu'au
+  // n-ième, outils et réponses compris.
+  let seen = 0
+  let start = 0
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (turns[i].role === "user" && ++seen === n) {
+      start = i
+      break
+    }
+  }
+  return turns.slice(start).slice(-200)
+}
+
+// ---- ce qu'on envoie ---------------------------------------------------------------------
+
+export type HaSession = {
+  id: string
+  name: string
+  harness: AgentKind
+  model: string | null
+  project: string
+  project_name: string
+  state: AgentState
+  last_user: string
+  last_assistant: string
+  updated_at: string | null
+}
+
+export function haSession(input: {
+  record: AgentShellRecord
+  project: string
+  state: AgentState
+  turns: Turn[]
+  updatedAt: number | null
+}): HaSession {
+  const { user, assistant } = lastExchange(input.turns)
+  return {
+    id: input.record.id,
+    name: recordTitle(input.record),
+    harness: input.record.kind,
+    model: input.record.model,
+    project: input.project,
+    project_name: input.project.split(/[\\/]/).filter(Boolean).pop() ?? input.project,
+    state: input.state,
+    last_user: user,
+    last_assistant: assistant,
+    updated_at: input.updatedAt ? new Date(input.updatedAt).toISOString() : null,
+  }
+}
+
+/** Ce que la fenêtre montre du lien (Settings › Home Assistant). */
+export type HaStatus = {
+  /** Ce que la personne a demandé : relié ou non. */
+  enabled: boolean
+  phase: "off" | "connecting" | "connected" | "error"
+  message: string
+  /** L'adresse par laquelle on est relié, quand on l'est. */
+  via: string | null
+  haVersion: string | null
+  urls: string[]
+  autoConnect: boolean
+  /** Comment on s'authentifie : null tant qu'on ne s'est pas connecté. */
+  credential: "oauth" | "token" | null
+  /** Ce qui est envoyé en ce moment : combien de sessions. */
+  sessions: number
+}
+
+// ---- ce qu'on reçoit ---------------------------------------------------------------------
+
+export const MAX_PROMPT = 20_000
+
+/**
+ * Le texte d'une consigne venue de Home Assistant, rendu inoffensif pour un
+ * terminal.
+ *
+ * Il part dans le pty d'un agent : un caractère de contrôle n'y est pas du
+ * texte, c'est une touche. Un Échap interromprait l'agent, un Ctrl-C le
+ * fermerait, une séquence de fin de collage ferait TAPER la suite — Entrée
+ * comprise, donc des consignes envoyées sans être vues. On ne garde que le
+ * texte : les sauts de ligne et les tabulations, rien d'autre en dessous de
+ * l'espace, ni DEL, ni les contrôles C1.
+ */
+export function cleanPrompt(raw: unknown): string {
+  if (typeof raw !== "string") return ""
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "")
+    .trim()
+    .slice(0, MAX_PROMPT)
+}
+
+export type HaCommand =
+  | { command: "prompt"; cmd_id: string; args: { session_id: string; text: string } }
+  | { command: "stop"; cmd_id: string; args: { session_id: string } }
+  | { command: "read"; cmd_id: string; args: { session_id: string; turns: number } }
+
+/** Une commande reçue par l'abonnement, validée ; null si elle n'a pas de sens. */
+export function parseCommand(event: unknown): HaCommand | null {
+  if (!event || typeof event !== "object") return null
+  const e = event as { command?: unknown; cmd_id?: unknown; args?: unknown }
+  if (typeof e.cmd_id !== "string" || !/^[\w-]{1,80}$/.test(e.cmd_id)) return null
+  const args = (e.args && typeof e.args === "object" ? e.args : {}) as Record<string, unknown>
+  const sessionId = typeof args.session_id === "string" && /^[\w-]{1,80}$/.test(args.session_id) ? args.session_id : null
+  if (!sessionId) return null
+  if (e.command === "prompt") {
+    const text = cleanPrompt(args.text)
+    return text ? { command: "prompt", cmd_id: e.cmd_id, args: { session_id: sessionId, text } } : null
+  }
+  if (e.command === "stop") return { command: "stop", cmd_id: e.cmd_id, args: { session_id: sessionId } }
+  if (e.command === "read") {
+    const turns = typeof args.turns === "number" ? args.turns : 6
+    return { command: "read", cmd_id: e.cmd_id, args: { session_id: sessionId, turns } }
+  }
+  return null
+}
+
+/** Combien attendre avant de réessayer, après `failures` échecs de suite. */
+export function retryDelay(failures: number): number {
+  const steps = [3000, 5000, 10_000, 30_000, 60_000]
+  return steps[Math.min(Math.max(failures, 0), steps.length - 1)]
+}

@@ -10,6 +10,7 @@ export const SETTINGS_PAGES = [
   { id: "skills", label: "Skills & packs", hint: "Installed skills and downloads" },
   { id: "appearance", label: "Appearance", hint: "Chat colors and indicators" },
   { id: "capture", label: "Capture", hint: "Screen capture and shortcuts" },
+  { id: "homeassistant", label: "Home Assistant", hint: "Let your Home Assistant see and instruct your agents" },
 ] as const
 export type SettingsPage = (typeof SETTINGS_PAGES)[number]["id"]
 export const useSettingsPage = create<{

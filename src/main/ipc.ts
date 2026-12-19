@@ -57,6 +57,7 @@ import { pluginOn } from "../shared/plugins"
 import { sanitizeAgentSettings } from "../shared/settings"
 import { skillCatalogPrompt, skillEnabled } from "../shared/skills"
 import * as agentShells from "./agentShells"
+import { HomeAssistantLink, type HaLiveAgent } from "./homeassistant"
 import { hostedAlive, hostedGateway, hostReady, stopHosted } from "./ptyHostClient"
 import { codexMcpArgs, mcpAvailable, mcpServers, mcpTokenEnv, writeMcpConfig } from "./mcp"
 import {
@@ -332,6 +333,14 @@ export const askHost: AskHost = async (request) => {
 
 const workspaces = new WeakMap<BrowserWindow, Workspace>()
 
+/** Le lien vers Home Assistant, créé par registerIpc. */
+let homeAssistant: HomeAssistantLink | null = null
+
+/** Prévenir le lien qu'une session d'agent s'est ouverte ou fermée. */
+export function pokeHomeAssistant(): void {
+  homeAssistant?.poke()
+}
+
 export function workspaceFor(win: BrowserWindow): Workspace {
   let ws = workspaces.get(win)
   if (!ws) {
@@ -508,6 +517,56 @@ export function registerIpc(onRecents?: () => void): void {
   onIncident((count) => {
     for (const win of studioWindows()) if (!win.isDestroyed()) win.webContents.send("bug:incidents", count)
   })
+
+  // ---------- Home Assistant ----------
+  //
+  // Le lien vit dans le principal, pas dans une fenêtre : il voit les sessions
+  // d'agent de toutes les fenêtres, et survit à celle qui l'a allumé. Ce qu'il
+  // sait des fenêtres passe par ces deux fonctions (main/homeassistant, HaHost).
+  homeAssistant = new HomeAssistantLink({
+    agents: async () => {
+      const out: HaLiveAgent[] = []
+      const records = new Map<string, Promise<AgentShellRecord[]>>()
+      const dir = path.join(app.getPath("userData"), "agent-shells")
+      for (const win of studioWindows()) {
+        const ws = workspaces.get(win)
+        if (!ws) continue
+        for (const shell of ws.terminals.agentShellSessions()) {
+          let list = records.get(shell.cwd)
+          if (!list) {
+            list = agentShells.load(dir, shell.cwd).catch(() => [])
+            records.set(shell.cwd, list)
+          }
+          const record = (await list).find((item) => item.id === shell.agentShell)
+          if (record) out.push({ record, project: shell.cwd, quietMs: shell.quietMs, write: (data) => ws.terminals.write(shell.id, data) })
+        }
+      }
+      return out
+    },
+    projects: () => {
+      const seen = new Map<string, string>()
+      for (const win of studioWindows()) for (const p of workspaces.get(win)?.list() ?? []) seen.set(p.project, p.name)
+      return [...seen].map(([projectPath, name]) => ({ path: projectPath, name }))
+    },
+  })
+  const ha = homeAssistant
+  ha.onChange(() => {
+    const status = ha.status()
+    for (const win of studioWindows()) if (!win.isDestroyed()) win.webContents.send("homeassistant:changed", status)
+  })
+  void ha.start().catch((err: Error) => console.warn(`[homeassistant] start failed: ${err.message}`))
+  ipcMain.handle("homeassistant:status", async () => {
+    await ha.load()
+    return ha.status()
+  })
+  ipcMain.handle("homeassistant:configure", (_event, patch: unknown) =>
+    ha.configure(patch && typeof patch === "object" ? (patch as { urls?: unknown; autoConnect?: unknown }) : {})
+  )
+  ipcMain.handle("homeassistant:login", (event, base: unknown) => ha.login(BrowserWindow.fromWebContents(event.sender), base))
+  ipcMain.handle("homeassistant:token", (_event, token: unknown) => ha.useToken(token))
+  ipcMain.handle("homeassistant:connect", () => ha.connect())
+  ipcMain.handle("homeassistant:disconnect", () => ha.disconnect())
+  ipcMain.handle("homeassistant:logout", () => ha.logout())
 
   // ---------- l'icône d'un projet ----------
   //
@@ -1720,6 +1779,7 @@ export function registerIpc(onRecents?: () => void): void {
     const context = (rawContext && typeof rawContext === "object" ? rawContext : {}) as { workflows?: unknown; agentSettings?: unknown }
     const dir = agentShellsDir()
     const notify = (): void => {
+      pokeHomeAssistant()
       if (!event.sender.isDestroyed()) event.sender.send("agentshell:changed")
     }
 
@@ -2030,6 +2090,7 @@ export function registerIpc(onRecents?: () => void): void {
     if (live) ws.terminals.stop(live)
     await stopHosted(record.id)
     await agentShells.patch(dir, root, record.id, { model, effort, ...(sessionId ? { sessionId } : {}) })
+    pokeHomeAssistant()
     if (!event.sender.isDestroyed()) event.sender.send("agentshell:changed")
     return true
   })
@@ -2056,6 +2117,7 @@ export function registerIpc(onRecents?: () => void): void {
     const { ws } = requireWorkspace(event)
     const clean = String(name ?? "").replace(/[\r\n\t]+/g, " ").trim().slice(0, 60)
     await agentShells.patch(agentShellsDir(), requireRoot(ws), String(id), { name: clean })
+    pokeHomeAssistant()
     if (!event.sender.isDestroyed()) event.sender.send("agentshell:changed")
     return true
   })
@@ -2076,6 +2138,7 @@ export function registerIpc(onRecents?: () => void): void {
         return { ...item, prompt: title, updatedAt: new Date().toISOString() }
       })
     )
+    pokeHomeAssistant()
     if (changed && !event.sender.isDestroyed()) event.sender.send("agentshell:changed")
     return changed
   })
@@ -2089,6 +2152,7 @@ export function registerIpc(onRecents?: () => void): void {
     if (live) ws.terminals.stop(live)
     await stopHosted(String(id))
     await agentShells.forget(agentShellsDir(), root, String(id))
+    pokeHomeAssistant()
     if (!event.sender.isDestroyed()) event.sender.send("agentshell:changed")
     return true
   })
