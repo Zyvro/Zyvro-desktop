@@ -5,6 +5,7 @@ import type { BrowserHost } from "./shots"
 import {
   allowed,
   canGo,
+  capturePageOf,
   clickRef,
   closeHeadless,
   createHeadless,
@@ -191,12 +192,12 @@ export async function shotJpeg(
   if (grid) {
     await guest.contents.executeJavaScript(gridScript(), true)
     try {
-      image = await guest.contents.capturePage()
+      image = await capturePageOf(guest)
     } finally {
       await guest.contents.executeJavaScript(GRID_REMOVE, true).catch(() => {})
     }
   } else {
-    image = await guest.contents.capturePage()
+    image = await capturePageOf(guest)
   }
   const geometry = shotGeometry(await viewportOf(guest), maxWidth)
   const raw = image.getSize()

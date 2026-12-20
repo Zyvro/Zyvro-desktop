@@ -6,6 +6,7 @@ import {
   clipboard,
   type ContextMenuParams,
   type MenuItemConstructorOptions,
+  type NativeImage,
   type Rectangle,
   type WebContents,
 } from "electron"
@@ -1118,6 +1119,44 @@ export async function evalInPage(guest: Guest, expression: string): Promise<unkn
   return await inPage<unknown>(guest, script)
 }
 
+// capturePage, mais qui rend la main.
+//
+// Chromium photographie la prochaine image que la page dessine. Une <webview>
+// qui n'est pas à l'écran — un autre onglet devant, la fenêtre Studio réduite —
+// n'en dessine plus aucune, et la promesse ne se résout jamais. Mesuré sur
+// Electron 44 : `capturePage` et `Page.captureScreenshot` du débogueur restent
+// bloqués tous les deux, avec ou sans `backgroundThrottling: false` ni
+// `stayHidden`. Il n'y a donc pas de porte de derrière à essayer : Home
+// Assistant attendait ses 60 s puis répondait « did not answer in time », sans
+// que personne sache pourquoi. On abandonne vite, en disant quoi faire.
+//
+// Ce qui ne bloque pas, mesuré aussi : une page sans tête (fenêtre jamais
+// montrée), y compris écran éteint, et un onglet affiché dans une fenêtre
+// recouverte par une autre ou masquée (⌘H).
+export const CAPTURE_TIMEOUT_MS = 6000
+
+export function notDrawing(guest: Guest): string {
+  if (guest.headless) return "the headless page did not draw within 6 s (it may be busy); try again"
+  const win = BrowserWindow.fromId(guest.windowId)
+  const where = win && !win.isDestroyed() && win.isMinimized() ? "the Studio window is minimized" : "another tab is shown in front of it"
+  return `this tab is not on screen (${where}), so it draws nothing and cannot be photographed. Open the page headless (headless: true), which draws without any screen, or show the tab again`
+}
+
+export async function capturePageOf(
+  guest: Guest,
+  region?: { x: number; y: number; width: number; height: number }
+): Promise<NativeImage> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(notDrawing(guest))), CAPTURE_TIMEOUT_MS)
+  })
+  try {
+    return await Promise.race([guest.contents.capturePage(region), late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function shootPage(
   guest: Guest,
   target?: string,
@@ -1137,7 +1176,7 @@ export async function shootPage(
       height: Math.max(1, Math.round(box.height)),
     }
   }
-  const image = await guest.contents.capturePage(region)
+  const image = await capturePageOf(guest, region)
   const png = image.toPNG()
   const file = (target ?? "").trim()
   if (!file) return { png }

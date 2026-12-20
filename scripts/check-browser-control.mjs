@@ -89,6 +89,22 @@ eq("la note à l'échelle 1 dit de lire tel quel", /use it as is/.test(c.shotNot
 eq("la note réduite donne image_width", /image_width=640/.test(c.shotNote(c.shotGeometry({ width: 1280, height: 800 }, 640))), true)
 eq("le script de grille se retire", c.GRID_REMOVE.includes(c.GRID_ID) && c.gridScript().includes("pointer-events:none"), true)
 
+// Une page qui ne se dessine pas (onglet caché, fenêtre réduite) ne rappelle
+// jamais requestAnimationFrame : la grille attendait pour toujours et `look`
+// restait muet jusqu'au délai de Home Assistant. Un minuteur rend la main.
+eq("la grille n'attend pas une image qui ne vient pas", /setTimeout\(done, \d+\)/.test(c.gridScript()), true)
+
+// Aucune capture de page sans délai : `capturePage` d'une <webview> hors écran
+// ne se résout jamais (mesuré sur Electron 44). Tout passe par capturePageOf.
+{
+  const { readFileSync } = await import("node:fs")
+  for (const file of ["src/main/browserOps.ts", "src/main/browser.ts"]) {
+    const src = readFileSync(path.join(process.cwd(), file), "utf8")
+    const bare = src.split("\n").filter((line) => /guest\.contents\.capturePage\(/.test(line) && !/Promise\.race/.test(line))
+    eq(`${file} : pas de capturePage nu`, bare, [])
+  }
+}
+
 const page = {
   url: "http://localhost:3000/",
   title: "Boutique",

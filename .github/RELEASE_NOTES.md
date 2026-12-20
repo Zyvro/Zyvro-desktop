@@ -47,6 +47,16 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.104
+
+**Browser screenshots no longer hang.** A tab that is not on screen (another tab
+in front, or the Studio window minimized) draws nothing, and Chromium waited
+forever for a frame: Home Assistant gave up after 60 s with "did not answer in
+time". Screenshots now give up after 6 s and say why, and Home Assistant's
+assistant opens its pages headless, which keep drawing with Studio minimized or
+the screen off. While Studio is linked to Home Assistant, the Mac no longer goes
+to sleep on its own; the screen still turns off as usual.
+
 ## New in alpha.103
 
 **Mouse aim matches what the agent sees.** Browser screenshots now come at the

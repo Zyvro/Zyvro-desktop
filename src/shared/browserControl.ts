@@ -186,7 +186,11 @@ export function gridScript(step = 100): string {
   for (let y = s; y < h; y += s) label(0, y, String(y));
   for (let x = s; x < w; x += s) for (let y = s; y < h; y += s) if ((x / s + y / s) % 2 === 0) label(x, y, x + "," + y);
   document.documentElement.appendChild(svg);
-  return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r([w, h]))));
+  // Deux images pour que la grille soit dessinée avant la photo — mais une page
+  // qui ne se dessine pas (onglet caché, fenêtre réduite) ne rappelle jamais
+  // requestAnimationFrame, et le script attendait pour toujours : c'est le
+  // « look » resté muet 60 s. Le minuteur rend la main de toute façon.
+  return new Promise((r) => { const done = () => r([w, h]); setTimeout(done, 300); requestAnimationFrame(() => requestAnimationFrame(done)); });
 })()`
 }
 export const GRID_REMOVE = `document.getElementById(${JSON.stringify(GRID_ID)})?.remove()`

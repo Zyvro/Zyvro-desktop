@@ -1,4 +1,4 @@
-import { app, BrowserWindow, safeStorage, session as electronSession } from "electron"
+import { app, BrowserWindow, powerSaveBlocker, safeStorage, session as electronSession } from "electron"
 import { randomUUID } from "node:crypto"
 import { promises as fsp, statSync } from "node:fs"
 import os from "node:os"
@@ -194,6 +194,7 @@ export class HomeAssistantLink {
   }
 
   private changed(): void {
+    this.keepAwake()
     for (const listener of this.listeners) {
       try {
         listener()
@@ -428,6 +429,32 @@ export class HomeAssistantLink {
     if (retry && this.enabled) {
       const delay = retryDelay(this.failures++)
       this.retry = setTimeout(() => void this.open(), delay)
+    }
+    this.keepAwake()
+  }
+
+  // keepAwake : le Mac ne s'endort pas tout seul tant que le lien est voulu.
+  //
+  // L'assistant pilote Studio quand la personne n'est pas devant : un Mac qui
+  // part en veille après dix minutes d'inactivité coupe la connexion au milieu
+  // d'une partie, et rien ne le réveille — Home Assistant attend 60 s une
+  // réponse qui ne viendra pas. « prevent-app-suspension » empêche la veille
+  // du système *par inactivité*, et seulement elle : l'écran, lui, s'éteint
+  // comme d'habitude (mesuré : écran éteint, une page sans tête continue de
+  // se dessiner et de se photographier). Un capot fermé sur batterie endort le
+  // Mac quoi qu'on demande ; ça, aucun logiciel ne l'empêche.
+  //
+  // Voulu = connecté, en train de se connecter, ou en erreur avec un nouvel
+  // essai prévu. Une erreur d'identification (pas de nouvel essai) ou un lien
+  // coupé à la main rend la veille au système.
+  private awakeId: number | null = null
+  private keepAwake(): void {
+    const wanted = this.enabled && (this.phase === "connected" || this.phase === "connecting" || (this.phase === "error" && this.retry !== null))
+    if (wanted && this.awakeId === null) {
+      this.awakeId = powerSaveBlocker.start("prevent-app-suspension")
+    } else if (!wanted && this.awakeId !== null) {
+      if (powerSaveBlocker.isStarted(this.awakeId)) powerSaveBlocker.stop(this.awakeId)
+      this.awakeId = null
     }
   }
 
