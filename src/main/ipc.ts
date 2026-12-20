@@ -63,7 +63,7 @@ import { sanitizeAgentSettings } from "../shared/settings"
 import { skillCatalogPrompt, skillEnabled } from "../shared/skills"
 import * as agentShells from "./agentShells"
 import { HomeAssistantLink, type HaLiveAgent } from "./homeassistant"
-import { browserImportStatus, clearBrowserData, importBrowserProfile } from "./browserImport"
+import { browserImportStatus, clearBrowserData, forgetBrowserPasswords, importBrowserProfile } from "./browserImport"
 import type { HaOpenRequest } from "../shared/homeassistant"
 import { hostedAlive, hostedGateway, hostReady, stopHosted } from "./ptyHostClient"
 import { codexMcpArgs, mcpAvailable, mcpServers, mcpTokenEnv, writeMcpConfig } from "./mcp"
@@ -633,9 +633,10 @@ export function registerIpc(onRecents?: () => void): void {
   // Settings › Browser : les connexions d'un profil Chrome, Brave, Arc…
   // recopiées dans le navigateur de Studio (main/browserImport).
   ipcMain.handle("browser-import:status", () => browserImportStatus())
-  ipcMain.handle("browser-import:run", (_event, browser: unknown, profile: unknown, sites: unknown) =>
-    importBrowserProfile(browser, profile, sites)
+  ipcMain.handle("browser-import:run", (_event, browser: unknown, profile: unknown, sites: unknown, passwords: unknown) =>
+    importBrowserProfile(browser, profile, sites, passwords)
   )
+  ipcMain.handle("browser-import:forget-passwords", () => forgetBrowserPasswords())
   ipcMain.handle("browser-import:clear", () => clearBrowserData())
   ipcMain.handle("homeassistant:status", async () => {
     await ha.load()

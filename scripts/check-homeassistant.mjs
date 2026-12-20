@@ -264,6 +264,14 @@ eq("délais de reprise croissants et bornés", [0, 1, 2, 3, 4, 9].map(h.retryDel
   eq("Studio est redessiné en reprenant la main", /opener\.webContents\.invalidate\(\)/.test(fenetre), true)
 }
 
+// ---- la connexion par mot de passe enregistré ----
+// `login` ne prend qu'un identifiant : jamais un mot de passe venu de Home
+// Assistant, et `submit` reste un booléen.
+eq("login sans argument", h.parseBrowserArgs({ action: "login" }), { action: "login" })
+eq("login avec un compte", h.parseBrowserArgs({ action: "login", username: "me@x.fr", submit: false, view: "headless:2" }), { action: "login", username: "me@x.fr", view: "headless:2", submit: false })
+eq("login : un mot de passe passé n'est pas gardé", Object.keys(h.parseBrowserArgs({ action: "login", password: "x" }) ?? {}), ["action"])
+eq("login : identifiant non texte refusé", h.parseBrowserArgs({ action: "login", username: 3 }), null)
+
 if (failures) {
   console.error(`\n${failures} check(s) failed`)
   process.exit(1)

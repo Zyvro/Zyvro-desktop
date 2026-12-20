@@ -49,6 +49,7 @@ export const TOOL_BROWSER_WAIT = "zyvro_browser_wait"
 export const TOOL_BROWSER_EVAL = "zyvro_browser_eval"
 export const TOOL_BROWSER_MOUSE = "zyvro_browser_mouse"
 export const TOOL_BROWSER_TABS = "zyvro_browser_tabs"
+export const TOOL_BROWSER_LOGIN = "zyvro_browser_login"
 
 // ---- la politique -------------------------------------------------------
 //
@@ -158,6 +159,11 @@ export type Guest = {
   visited: Set<string>
   /** Une vue sans onglet : voir « les vues sans tête » plus bas. */
   headless?: boolean
+  /** `zyvro_browser_eval` a tourné dans le document affiché : Studio n'y
+   *  remplit plus de mot de passe (main/browserPasswords) — un script posé
+   *  par l'agent pourrait écouter le champ. Remis à zéro à chaque nouveau
+   *  document. */
+  scripted?: boolean
 }
 
 // KEPT borne ce qu'on garde : une page bavarde écrit des milliers de lignes, et
@@ -205,6 +211,7 @@ export function registerGuest(contents: WebContents, windowId: number, view = ""
     if (event.isSameDocument || !event.isMainFrame) return
     guest.console.length = 0
     guest.requests.length = 0
+    guest.scripted = false
   })
   // Une page qui ouvre une fenêtre ouvrirait une fenêtre de l'application, hors
   // de l'onglet et hors de la politique. Les liens `target="_blank"` restent
@@ -695,7 +702,7 @@ export function forgetGuests(): void {
 // REF est l'attribut que la lecture pose sur les éléments qu'on peut viser.
 // Il vit dans la page, pas dans un index ici : la page change à chaque clic, et
 // un index gardé de ce côté désignerait des éléments qui n'existent plus.
-const REF_ATTR = "data-zyvro-ref"
+export const REF_ATTR = "data-zyvro-ref"
 
 // readScriptFor est ce que la lecture exécute dans la page.
 //
@@ -726,7 +733,10 @@ function readScriptFor(match: string): string {
     const ref = "e" + ++n
     el.setAttribute(${JSON.stringify(REF_ATTR)}, ref)
     const text = label(el)
-    const value = typeof el.value === "string" ? el.value.slice(0, 120) : undefined
+    // Un mot de passe ne sort jamais de la page : ni celui que Studio a
+    // rempli (marqué, même si la page le rend lisible), ni aucun autre.
+    const secret = el.getAttribute("type") === "password" || el.type === "password" || el.hasAttribute(${JSON.stringify(SECRET_ATTR)})
+    const value = typeof el.value === "string" ? (secret ? (el.value ? "(password, hidden)" : "") : el.value.slice(0, 120)) : undefined
     if (wanted && !((text + " " + (value || "") + " " + (el.getAttribute("href") || "")).toLowerCase().includes(wanted))) continue
     const box = el.getBoundingClientRect()
     seen.push({
@@ -1104,6 +1114,12 @@ export async function waitFor(
 // demande à la page elle-même. Elle rend ce que JSON sait porter, parce qu'un
 // nœud du DOM ne traverse pas le pont et reviendrait en objet vide.
 export async function evalInPage(guest: Guest, expression: string): Promise<unknown> {
+  // Un mot de passe que Studio a rempli est dans ce document : un script de
+  // l'agent le lirait. Refusé tant que la page n'a pas changé de document.
+  if (await holdsSecret(guest)) {
+    throw new Error("a password Studio filled is in this page, so zyvro_browser_eval is off here until the page navigates away")
+  }
+  guest.scripted = true
   // Attendue, et pas seulement évaluée : la moitié de ce qu'on veut demander à
   // une page est une promesse — `navigator.gpu.requestAdapter()`,
   // `fetch(...).then(r => r.json())`, `caches.keys()`. Sérialisée sans être
@@ -1143,10 +1159,48 @@ export function notDrawing(guest: Guest): string {
   return `this tab is not on screen (${where}), so it draws nothing and cannot be photographed. Open the page headless (headless: true), which draws without any screen, or show the tab again`
 }
 
+// ---- les mots de passe remplis par Studio ---------------------------------
+//
+// main/browserPasswords remplit un formulaire de connexion avec un mot de
+// passe importé de Chrome, sans que l'agent le voie. Le champ rempli porte
+// SECRET_ATTR ; tant qu'il est dans la page, ni lecture de sa valeur, ni
+// script de l'agent, ni capture où il serait lisible.
+
+export const SECRET_ATTR = "data-zyvro-secret"
+
+async function quietly<T>(guest: Guest, script: string, fallback: T): Promise<T> {
+  try {
+    return (await guest.contents.executeJavaScript(script)) as T
+  } catch {
+    return fallback
+  }
+}
+
+/** Un champ rempli par Studio est dans le document affiché. */
+export async function holdsSecret(guest: Guest): Promise<boolean> {
+  // En cas de doute (la page ne répond pas), on considère qu'il y est.
+  return await quietly(guest, `!!document.querySelector(${JSON.stringify(`[${SECRET_ATTR}]`)})`, true)
+}
+
+/** Un champ rempli par Studio est rendu lisible (type changé, plus « password »). */
+export async function secretShown(guest: Guest): Promise<boolean> {
+  return await quietly(
+    guest,
+    `Array.from(document.querySelectorAll(${JSON.stringify(`[${SECRET_ATTR}]`)})).some((el) => el.type !== "password" && el.value)`,
+    false
+  )
+}
+
 export async function capturePageOf(
   guest: Guest,
   region?: { x: number; y: number; width: number; height: number }
 ): Promise<NativeImage> {
+  // Un mot de passe rempli par Studio, rendu lisible (l'œil « afficher le mot
+  // de passe » que beaucoup de formulaires ont) : pas de photo, l'agent le
+  // lirait sur l'image.
+  if (await secretShown(guest)) {
+    throw new Error("a password Studio filled is shown in clear on this page: no screenshot until it is hidden again")
+  }
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(notDrawing(guest))), CAPTURE_TIMEOUT_MS)

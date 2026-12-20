@@ -119,6 +119,70 @@ try {
   rmSync(home, { recursive: true, force: true })
 }
 
+// 6. **Les mots de passe.** Seulement pour la même origine que la page (www.
+//    en plus ou en moins), jamais http pour https ni un sous-domaine ; lus
+//    depuis « Login Data » sans le préfixe SHA-256 des cookies.
+await build({
+  entryPoints: [path.join(ROOT, "src/shared/browserPasswords.ts")],
+  outfile: path.join(dir, "p.cjs"),
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  logLevel: "silent",
+})
+const pw = createRequire(import.meta.url)(path.join(dir, "p.cjs"))
+check("même origine", pw.sameLoginSite("https://www.amazon.fr/ap/signin?x=1", "https://www.amazon.fr"))
+check("www. en plus ou en moins", pw.sameLoginSite("https://amazon.fr/ap/signin", "https://www.amazon.fr/") && pw.sameLoginSite("https://www.github.com/login", "https://github.com"))
+check("pas un sous-domaine", !pw.sameLoginSite("https://evil.amazon.fr/", "https://www.amazon.fr"))
+check("pas un autre site qui finit pareil", !pw.sameLoginSite("https://notamazon.fr/", "https://amazon.fr"))
+check("pas http pour https", !pw.sameLoginSite("http://www.amazon.fr/", "https://www.amazon.fr"))
+check("pas un autre port", !pw.sameLoginSite("https://amazon.fr:8443/", "https://amazon.fr"))
+check("pas une page non web", !pw.sameLoginSite("file:///etc/passwd", "https://amazon.fr"))
+const entries = [
+  { origin: "https://github.com", username: "a" },
+  { origin: "https://github.com", username: "b" },
+  { origin: "https://gitlab.com", username: "a" },
+]
+check("comptes de la page", pw.loginsFor(entries, "https://github.com/login").map((e) => e.username).join() === "a,b")
+check("fusion : même origine et identifiant remplacés", pw.mergeLogins(entries, [{ origin: "https://github.com", username: "a", v: 2 }]).filter((e) => e.v === 2).length === 1 && pw.mergeLogins(entries, []).length === 3)
+check("nombre de sites", pw.siteCount([...entries, { origin: "https://www.github.com", username: "c" }]) === 2)
+
+const encryptPlain = (value) => {
+  const cipher = createCipheriv("aes-128-cbc", key, Buffer.alloc(16, " "))
+  return Buffer.concat([Buffer.from("v10"), cipher.update(Buffer.from(value)), cipher.final()])
+}
+const loginRow = (o) => ({ origin_url: "https://github.com/login", signon_realm: "https://github.com/", username_value: "me", username_element: "login", password_element: "password", password_value: encryptPlain("hunter2"), ...o })
+const login = c.loginFromRow(loginRow({}), key)
+check("mot de passe déchiffré, origine du realm", login?.password === "hunter2" && login.origin === "https://github.com" && login.usernameElement === "login")
+check("identifiant d'app Android laissé", c.loginFromRow(loginRow({ signon_realm: "android://abc@com.app/", origin_url: "" }), key) === null)
+check("mot de passe vide laissé", c.loginFromRow(loginRow({ password_value: new Uint8Array() }), key) === null)
+{
+  const profile = mkdtempSync(path.join(os.tmpdir(), "zyvro-logins-check-"))
+  try {
+    const db = new DatabaseSync(path.join(profile, "Login Data"))
+    db.exec("CREATE TABLE logins(origin_url TEXT, signon_realm TEXT, username_value TEXT, username_element TEXT, password_element TEXT, password_value BLOB, blacklisted_by_user INTEGER, scheme INTEGER)")
+    const ins = db.prepare("INSERT INTO logins VALUES(?, ?, ?, 'u', 'p', ?, ?, ?)")
+    ins.run("https://github.com/login", "https://github.com/", "me", encryptPlain("hunter2"), 0, 0)
+    ins.run("https://never.com/", "https://never.com/", "x", encryptPlain("y"), 1, 0)
+    ins.run("https://basic.com/", "https://basic.com/realm", "x", encryptPlain("y"), 0, 1)
+    db.close()
+    const read = c.readProfileLogins(profile, key)
+    check("Login Data : ni « jamais », ni HTTP basic", read.logins.length === 1 && read.logins[0].password === "hunter2", JSON.stringify(read))
+  } finally {
+    rmSync(profile, { recursive: true, force: true })
+  }
+}
+
+// 7. **Le masquage.** La lecture de page ne rend jamais la valeur d'un champ
+//    mot de passe ni d'un champ rempli par Studio.
+{
+  const { readFileSync: read } = await import("node:fs")
+  const browserSrc = read(path.join(ROOT, "src/main/browser.ts"), "utf8")
+  check("lecture : valeur des mots de passe masquée", /secret \? \(el\.value \? "\(password, hidden\)"/.test(browserSrc))
+  check("eval refusé quand un mot de passe est rempli", /evalInPage[\s\S]{0,600}holdsSecret\(guest\)/.test(browserSrc))
+  check("capture refusée quand il est lisible", /capturePageOf[\s\S]{0,600}secretShown\(guest\)/.test(browserSrc))
+}
+
 // 5. **La session de l'onglet Browser.** Sous Electron 44, réécrire
 //    `params.partition` dans `will-attach-webview` ne change rien : l'onglet
 //    tournait dans la session de l'app et ne voyait aucune connexion importée

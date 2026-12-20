@@ -27,6 +27,7 @@ import {
   type Guest,
   type Policy,
 } from "./browser"
+import { fillLogin } from "./browserPasswords"
 
 // Les gestes du navigateur, en fonctions que plusieurs portes appellent.
 //
@@ -309,6 +310,13 @@ export async function haBrowser(args: HaBrowserArgs, ctx: HaBrowserContext): Pro
     case "screenshot": {
       const guest = served()
       return { view: guest.view, ...(await shotJpeg(guest, args.max_width ?? BROWSER_SCREENSHOT_WIDTH.page, args.grid === true)) }
+    }
+    case "login": {
+      // Studio remplit le formulaire avec un mot de passe importé ; l'agent ne
+      // reçoit que ce qui a été rempli (main/browserPasswords).
+      const guest = served()
+      const done = await fillLogin(guest, args.username ?? "", args.submit !== false)
+      return { view: guest.view, ...done, ...(await pageResult(guest)) }
     }
     case "logs": {
       const guest = served()

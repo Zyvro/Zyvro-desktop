@@ -443,7 +443,9 @@ function fakeContents(id, page = {}) {
 // ---- la porte de sortie --------------------------------------------------
 {
   browser.forgetGuests()
-  const contents = fakeContents(34, { answer: () => ({ width: 1280 }) })
+  // La page répond « pas de mot de passe rempli » à la question de la porte
+  // (main/browserPasswords), puis à l'expression.
+  const contents = fakeContents(34, { answer: (script) => (script.includes("data-zyvro-secret") ? false : { width: 1280 }) })
   const guest = browser.registerGuest(contents, 13)
   const answer = await browser.evalInPage(guest, "innerWidth")
   check("**une expression rend ce que JSON sait porter**", answer.width === 1280, JSON.stringify(answer))
@@ -456,6 +458,17 @@ function fakeContents(id, page = {}) {
     "et l'expression part telle quelle",
     contents.scripts.some((x) => x.includes("innerWidth")),
     contents.scripts.at(-1)?.slice(0, 60)
+  )
+
+  check("et elle marque le document : Studio n'y tapera plus de mot de passe", guest.scripted === true)
+
+  const filled = fakeContents(35, { answer: (script) => (script.includes("data-zyvro-secret") ? true : { width: 1 }) })
+  const locked = browser.registerGuest(filled, 14)
+  const refused = await browser.evalInPage(locked, "document.forms[0].password.value").then(() => null, (e) => e)
+  check(
+    "**un mot de passe rempli par Studio est dans la page : pas d'expression**",
+    /password Studio filled/.test(refused?.message ?? "") && !filled.scripts.some((x) => x.includes("forms[0]")),
+    String(refused?.message)
   )
 }
 

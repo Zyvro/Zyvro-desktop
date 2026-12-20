@@ -28,6 +28,7 @@ import { blit, pixelRatio, viewScale } from "./overlay"
 import {
   TOOL_BROWSER_CLICK,
   TOOL_BROWSER_EVAL,
+  TOOL_BROWSER_LOGIN,
   TOOL_BROWSER_KEY,
   TOOL_BROWSER_LOGS,
   TOOL_BROWSER_MOUSE,
@@ -60,6 +61,7 @@ import {
 } from "./browser"
 import { closeView, focusView, missingView, mouseCoords, mouseOn, openPage, shotJpeg, viewportOf } from "./browserOps"
 import { MOUSE_OPS, clampNumber, COORD_MAX, WHEEL_MAX, isMouseOp } from "../shared/browserControl"
+import { fillLogin } from "./browserPasswords"
 
 export const SHOTS_SERVER = "zyvro-app"
 export const TOOL_PERMISSION = "zyvro_permission"
@@ -461,6 +463,25 @@ export const browserTabsTool = {
   annotations: { title: "Browser tabs", readOnlyHint: false, openWorldHint: false },
 }
 
+export const browserLoginTool = {
+  name: TOOL_BROWSER_LOGIN,
+  description:
+    "Sign in on the page shown, with a password the user imported from Chrome (Settings › Browser). Studio finds the sign-in fields and types the username and password itself; you never see the password, only what was filled. " +
+    "Only the site the password was saved for. On a two-step sign-in (username first), call it on each step. Never ask the user for a password: if none is saved, ask them to import or to sign in themselves.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      view: {
+        type: "string",
+        description: "Which browser view, when several are open — an id from zyvro_list_windows, such as browser:2.",
+      },
+      username: { type: "string", description: "Which saved account, when there are several for the site (the error lists them)." },
+      submit: { type: "boolean", description: "Press Enter after filling. Default true." },
+    },
+  },
+  annotations: { title: "Sign in", readOnlyHint: false, openWorldHint: false },
+}
+
 export const BROWSER_TOOLS = [
   browserOpenTool,
   browserReadTool,
@@ -475,6 +496,7 @@ export const BROWSER_TOOLS = [
   browserEvalTool,
   browserMouseTool,
   browserTabsTool,
+  browserLoginTool,
 ]
 
 // BrowserHost est ce que le serveur ne peut pas savoir tout seul : où est le
@@ -657,6 +679,10 @@ async function browserCall(
           seconds: typeof args.seconds === "number" ? args.seconds : undefined,
         })
       )
+    case TOOL_BROWSER_LOGIN: {
+      const done = await fillLogin(guest, typeof args.username === "string" ? args.username.trim() : "", args.submit !== false)
+      return text(JSON.stringify(done, null, 1))
+    }
     case TOOL_BROWSER_EVAL: {
       const answer = await evalInPage(guest, String(args.expression ?? "null"))
       return text(JSON.stringify(answer, null, 1) ?? "undefined")

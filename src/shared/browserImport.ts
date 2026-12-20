@@ -29,6 +29,8 @@ export type BrowserImportResult = {
   skipped: { expired: number; partitioned: number; undecryptable: number; refused: number }
   /** Les pages ouvertes rechargées pour qu'elles voient les connexions. */
   reloaded?: number
+  /** Quand la case « mots de passe aussi » était cochée. */
+  passwords?: { imported: number; unreadable: number }
 }
 
 export type BrowserImportStatus = {
@@ -36,4 +38,6 @@ export type BrowserImportStatus = {
   reason: string
   profiles: BrowserProfileInfo[]
   last: BrowserImportResult | null
+  /** Les mots de passe rangés (chiffrés) pour la connexion des agents. */
+  passwords: { count: number; sites: number }
 }

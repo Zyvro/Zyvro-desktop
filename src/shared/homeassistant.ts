@@ -412,7 +412,7 @@ export type HaCommand =
 // sur la foi d'une phrase n'est pas un geste qu'on ouvre à distance.
 
 export const HA_BROWSER_ACTIONS = [
-  "list", "open", "navigate", "focus", "close", "snapshot", "click", "type", "key", "scroll", "mouse", "screenshot", "logs",
+  "list", "open", "navigate", "focus", "close", "snapshot", "click", "type", "key", "scroll", "mouse", "screenshot", "logs", "login",
 ] as const
 export type HaBrowserAction = (typeof HA_BROWSER_ACTIONS)[number]
 
@@ -443,6 +443,8 @@ export type HaBrowserArgs = {
   grid?: boolean
   /** mouse : la largeur de l'image où x,y ont été lus ; Studio ramène en pixels de page. */
   image_width?: number
+  /** login : quel compte enregistré, quand il y en a plusieurs pour le site. */
+  username?: string
 }
 
 const VIEW = /^(browser|headless):\d{1,6}$/
@@ -495,7 +497,9 @@ export function parseBrowserArgs(args: Record<string, unknown>): HaBrowserArgs |
   const maxWidth = num("max_width", BROWSER_SCREENSHOT_WIDTH.min, BROWSER_SCREENSHOT_WIDTH.max)
   const grid = bool("grid")
   const imageWidth = num("image_width", 16, 8192)
-  if ([view, project, url, headless, go, ref, submit, key, match, dx, dy, x, y, toX, toY, maxWidth, grid, imageWidth].some((v) => v === null)) return null
+  const username = str("username", 200)
+  if ([view, project, url, headless, go, ref, submit, key, match, dx, dy, x, y, toX, toY, maxWidth, grid, imageWidth, username].some((v) => v === null)) return null
+  if (username) out.username = username as string
 
   if (view) {
     if (!VIEW.test(view as string) && !(action === "open" && view === "new")) return null
@@ -548,6 +552,7 @@ export function parseBrowserArgs(args: Record<string, unknown>): HaBrowserArgs |
     case "logs":
     case "screenshot":
     case "open":
+    case "login":
       return out
     case "navigate":
       return out.url || out.go ? out : null

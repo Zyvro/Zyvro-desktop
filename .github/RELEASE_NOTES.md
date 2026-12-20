@@ -47,6 +47,17 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.108
+
+**Agents can sign in without seeing your passwords.** In Settings › Browser,
+tick "Passwords too" when importing a Chrome profile: Studio keeps them
+encrypted in the Keychain. When a site asks to sign in, an agent (in Studio,
+or MiMo from Home Assistant) asks Studio to log in; Studio finds the fields
+and types the username and password itself, only on the site they were saved
+for. The agent is told which account was used, never the password: the page
+reading hides password fields, and running JavaScript or taking a screenshot
+where the password could be read is refused. "Forget" erases them.
+
 ## New in alpha.107
 
 **Imported sign-ins now work in the Browser tab.** The Browser tab was running

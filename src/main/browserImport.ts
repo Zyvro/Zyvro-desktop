@@ -8,11 +8,14 @@ import {
   chromiumKey,
   cookiesFile,
   listChromiumProfiles,
+  matchesSites,
   parseSites,
+  readProfileLogins,
   profileDir,
   readProfileCookies,
 } from "./chromiumCookies"
 import type { BrowserImportResult, BrowserImportStatus } from "../shared/browserImport"
+import { forgetPasswords, passwordsStatus, storeLogins } from "./browserPasswords"
 
 // Settings › Browser : recopier dans le navigateur de Studio les connexions
 // d'un profil Chrome, Brave, Arc… (main/chromiumCookies pour le format).
@@ -49,9 +52,10 @@ export async function browserImportStatus(): Promise<BrowserImportStatus> {
           : "Importing is available on macOS only for now.",
       profiles: [],
       last: null,
+      passwords: { count: 0, sites: 0 },
     }
   }
-  return { supported: true, reason: "", profiles: listChromiumProfiles(), last: await lastImport() }
+  return { supported: true, reason: "", profiles: listChromiumProfiles(), last: await lastImport(), passwords: await passwordsStatus() }
 }
 
 // Les pages déjà ouvertes (onglets Browser, vues sans tête) gardent ce que le
@@ -91,7 +95,12 @@ function keychainPassword(service: string): Promise<string> {
   })
 }
 
-export async function importBrowserProfile(browserId: unknown, profile: unknown, sitesInput: unknown): Promise<BrowserImportResult> {
+export async function importBrowserProfile(
+  browserId: unknown,
+  profile: unknown,
+  sitesInput: unknown,
+  withPasswords: unknown = false
+): Promise<BrowserImportResult> {
   if (process.platform !== "darwin") throw new Error("Importing is available on macOS only.")
   const browser = CHROMIUM_BROWSERS.find((b) => b.id === browserId)
   // Le profil vient du renderer : seulement un de ceux qu'on a listés, jamais
@@ -129,6 +138,16 @@ export async function importBrowserProfile(browserId: unknown, profile: unknown,
     throw new Error(`${browser.name}'s cookies could not be decrypted with the Keychain password.`)
   }
 
+  // Les mots de passe, seulement quand la personne a coché la case : rangés
+  // chiffrés par main/browserPasswords, jamais montrés à un agent.
+  let passwords: BrowserImportResult["passwords"]
+  if (withPasswords === true) {
+    const { logins, unreadable } = readProfileLogins(profileDir(browser, known.profile), key)
+    const kept = logins.filter((l) => matchesSites(new URL(l.origin).hostname, sites))
+    await storeLogins(kept)
+    passwords = { imported: kept.length, unreadable }
+  }
+
   const result: BrowserImportResult = {
     browser: browser.id,
     browserName: browser.name,
@@ -140,6 +159,7 @@ export async function importBrowserProfile(browserId: unknown, profile: unknown,
     sitesCount: domains.size,
     skipped: { expired: skipped.expired, partitioned: skipped.partitioned, undecryptable: skipped.undecryptable, refused },
     reloaded: reloadOpenPages(),
+    ...(passwords ? { passwords } : {}),
   }
   await writeFile(recordPath(), JSON.stringify(result, null, 2)).catch(() => undefined)
   return result
@@ -204,4 +224,9 @@ export async function clearBrowserData(): Promise<number> {
   await browsing.clearCache()
   await writeFile(recordPath(), "null").catch(() => undefined)
   return reloadOpenPages()
+}
+
+/** Oublie les mots de passe importés. Les connexions (cookies) restent. */
+export async function forgetBrowserPasswords(): Promise<void> {
+  await forgetPasswords()
 }

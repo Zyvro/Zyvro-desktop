@@ -32,8 +32,9 @@ function ago(at: number): string {
 
 function summary(r: BrowserImportResult): string {
   const skipped = r.skipped.expired + r.skipped.partitioned + r.skipped.undecryptable + r.skipped.refused
+  const passwords = r.passwords ? ` and ${r.passwords.imported.toLocaleString()} password${r.passwords.imported === 1 ? "" : "s"}` : ""
   return (
-    `${r.imported.toLocaleString()} cookies from ${r.browserName} · ${r.profileName}, for ${r.sitesCount} site${r.sitesCount === 1 ? "" : "s"}` +
+    `${r.imported.toLocaleString()} cookies${passwords} from ${r.browserName} · ${r.profileName}, for ${r.sitesCount} site${r.sitesCount === 1 ? "" : "s"}` +
     (r.sites.length ? ` (only ${r.sites.join(", ")})` : "") +
     (skipped ? `. ${skipped.toLocaleString()} left out (expired, tied to another site or unreadable).` : ".")
   )
@@ -46,19 +47,20 @@ function reloadedNote(count: number): string {
 export function SettingsBrowser(): JSX.Element | null {
   const { data: status } = useQuery({ queryKey: KEY, queryFn: () => window.zyvro.browserImport.status() })
   const [sites, setSites] = useState("")
+  const [withPasswords, setWithPasswords] = useState(false)
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   const [done, setDone] = useState<BrowserImportResult | null>(null)
   const [cleared, setCleared] = useState<number | null>(null)
   if (!status) return null
 
-  const run = async (p: BrowserProfileInfo, siteList: string): Promise<void> => {
+  const run = async (p: BrowserProfileInfo, siteList: string, passwords: boolean): Promise<void> => {
     setBusy(`${p.browser}/${p.profile}`)
     setError("")
     setDone(null)
     setCleared(null)
     try {
-      setDone(await window.zyvro.browserImport.run(p.browser, p.profile, siteList))
+      setDone(await window.zyvro.browserImport.run(p.browser, p.profile, siteList, passwords))
       await queryClient.invalidateQueries({ queryKey: KEY })
     } catch (err) {
       setError(cleanError(err))
@@ -73,6 +75,19 @@ export function SettingsBrowser(): JSX.Element | null {
     setDone(null)
     try {
       setCleared(await window.zyvro.browserImport.clear())
+      await queryClient.invalidateQueries({ queryKey: KEY })
+    } catch (err) {
+      setError(cleanError(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const forget = async (): Promise<void> => {
+    setBusy("forget")
+    setError("")
+    try {
+      await window.zyvro.browserImport.forgetPasswords()
       await queryClient.invalidateQueries({ queryKey: KEY })
     } catch (err) {
       setError(cleanError(err))
@@ -115,6 +130,22 @@ export function SettingsBrowser(): JSX.Element | null {
             className="mt-2 h-8 w-full rounded-md border border-white/10 bg-white/[0.03] px-2 text-[13px] outline-none focus:border-primary/50"
           />
 
+          <label className="mt-4 flex cursor-pointer items-start gap-2.5">
+            <input
+              type="checkbox"
+              checked={withPasswords}
+              onChange={(e) => setWithPasswords(e.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 accent-[hsl(var(--primary))]"
+            />
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium">Passwords too</span>
+              <span className="block text-[12px] text-muted-foreground">
+                So agents can sign in when a site asks. Studio keeps them encrypted in the Keychain and types them itself, only
+                on the site they were saved for: agents ask “sign in” and never see a password.
+              </span>
+            </span>
+          </label>
+
           {status.profiles.length === 0 && (
             <p className="mt-4 text-[12px] text-muted-foreground">No Chrome, Brave, Arc, Edge, Vivaldi, Chromium or Opera profile found on this Mac.</p>
           )}
@@ -129,7 +160,7 @@ export function SettingsBrowser(): JSX.Element | null {
                       <p className="truncate text-[13px] text-foreground">{p.name}</p>
                       {p.account && <p className="truncate text-[12px] text-muted-foreground">{p.account}</p>}
                     </div>
-                    <button type="button" className={bouton} disabled={busy !== ""} onClick={() => void run(p, sites)}>
+                    <button type="button" className={bouton} disabled={busy !== ""} onClick={() => void run(p, sites, withPasswords)}>
                       {busy === id ? (
                         <span className="flex items-center gap-1.5">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" /> Importing…
@@ -174,7 +205,7 @@ export function SettingsBrowser(): JSX.Element | null {
               type="button"
               className={cn(bouton, "border-primary/40 text-primary")}
               disabled={busy !== ""}
-              onClick={() => void run(lastProfile, last.sites.join(", "))}
+              onClick={() => void run(lastProfile, last.sites.join(", "), last.passwords !== undefined)}
             >
               Import again
             </button>
@@ -183,6 +214,20 @@ export function SettingsBrowser(): JSX.Element | null {
       )}
 
       <h2 className="mt-10 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Browser data</h2>
+      {status.passwords.count > 0 && (
+        <div className="flex items-start justify-between gap-6 border-b border-white/[0.06] py-4">
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium text-foreground">Saved passwords</p>
+            <p className="mt-0.5 text-[12px] text-muted-foreground">
+              {status.passwords.count.toLocaleString()} for {status.passwords.sites.toLocaleString()} site
+              {status.passwords.sites === 1 ? "" : "s"}, encrypted. Agents can sign in with them; they never see them.
+            </p>
+          </div>
+          <button type="button" className={bouton} disabled={busy !== ""} onClick={() => void forget()}>
+            {busy === "forget" ? "Forgetting…" : "Forget"}
+          </button>
+        </div>
+      )}
       <div className="flex items-start justify-between gap-6 border-b border-white/[0.06] py-4">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-foreground">Sign out everywhere</p>

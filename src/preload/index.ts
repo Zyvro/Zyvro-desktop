@@ -617,8 +617,9 @@ const api = {
   // profil Chromium dans le navigateur de Studio, ou les effacer toutes.
   browserImport: {
     status: (): Promise<BrowserImportStatus> => invoke("browser-import:status"),
-    run: (browser: string, profile: string, sites: string): Promise<BrowserImportResult> =>
-      invoke("browser-import:run", browser, profile, sites),
+    run: (browser: string, profile: string, sites: string, passwords: boolean): Promise<BrowserImportResult> =>
+      invoke("browser-import:run", browser, profile, sites, passwords),
+    forgetPasswords: (): Promise<void> => invoke("browser-import:forget-passwords"),
     clear: (): Promise<number> => invoke("browser-import:clear"),
   },
   // Home Assistant (main/homeassistant) : le lien que la personne allume.

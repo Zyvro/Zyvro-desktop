@@ -1,3 +1,4 @@
+/// <reference path="./node-sqlite.d.ts" />
 import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto"
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import os from "node:os"
@@ -272,4 +273,91 @@ export function readProfileCookies(file: string, key: Buffer, sites: string[], n
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
+}
+
+// ---- les mots de passe ---------------------------------------------------
+//
+// Même clé, même chiffrement que les cookies (v10, AES-128-CBC), sans le
+// préfixe SHA-256 du domaine. Deux bases : « Login Data » (ceux du profil) et
+// « Login Data For Account » (ceux du compte Google, quand Chrome les garde
+// aussi sur le Mac). Seulement les formulaires web (scheme 0) en http(s) :
+// ni les « jamais pour ce site » (blacklisted_by_user), ni les identifiants
+// d'applications Android, ni les mots de passe vides.
+
+export type SavedLogin = {
+  /** L'origine du formulaire : https://accounts.google.com */
+  origin: string
+  username: string
+  password: string
+  /** Le `name` des champs tels que Chrome les a vus, pour les retrouver. */
+  usernameElement: string
+  passwordElement: string
+}
+
+export const LOGIN_QUERY =
+  "SELECT origin_url, signon_realm, username_value, username_element, password_element, password_value " +
+  "FROM logins WHERE blacklisted_by_user = 0 AND scheme = 0"
+
+type LoginRow = {
+  origin_url: string
+  signon_realm: string
+  username_value: string
+  username_element: string
+  password_element: string
+  password_value: Uint8Array
+}
+
+/** L'origine (schéma, hôte, port) d'une adresse http(s), ou null. */
+export function originOf(url: string): string | null {
+  try {
+    const u = new URL(url)
+    return u.protocol === "https:" || u.protocol === "http:" ? u.origin : null
+  } catch {
+    return null
+  }
+}
+
+export function loginFromRow(row: LoginRow, key: Buffer): SavedLogin | null {
+  const origin = originOf(row.signon_realm) ?? originOf(row.origin_url)
+  if (!origin) return null
+  const password = row.password_value && row.password_value.length > 0 ? decryptCookie(key, row.password_value, "") : null
+  if (!password) return null
+  return {
+    origin,
+    username: row.username_value ?? "",
+    password,
+    usernameElement: row.username_element ?? "",
+    passwordElement: row.password_element ?? "",
+  }
+}
+
+/** Les mots de passe d'un profil, lus sur des copies des bases (le navigateur ouvert les verrouille). */
+export function readProfileLogins(dir: string, key: Buffer): { logins: SavedLogin[]; unreadable: number } {
+  const logins: SavedLogin[] = []
+  let unreadable = 0
+  for (const name of ["Login Data", "Login Data For Account"]) {
+    const file = path.join(dir, name)
+    if (!existsSync(file)) continue
+    const tmp = mkdtempSync(path.join(os.tmpdir(), "zyvro-logins-"))
+    try {
+      const copy = path.join(tmp, "Login Data")
+      copyFileSync(file, copy)
+      for (const suffix of ["-journal", "-wal"]) {
+        if (existsSync(file + suffix)) copyFileSync(file + suffix, copy + suffix)
+      }
+      const db = new DatabaseSync(copy)
+      try {
+        for (const row of db.prepare(LOGIN_QUERY).all() as unknown as LoginRow[]) {
+          const login = loginFromRow(row, key)
+          if (login) logins.push(login)
+          else if (row.password_value && row.password_value.length > 0) unreadable++
+        }
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
+  }
+  return { logins, unreadable }
 }
