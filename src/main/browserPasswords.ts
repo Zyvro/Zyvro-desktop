@@ -1,9 +1,9 @@
 import { chmod, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { app, safeStorage } from "electron"
+import { app, dialog, safeStorage, shell, type BrowserWindow } from "electron"
 import { REF_ATTR, SECRET_ATTR, typeInto, waitForLoad, type Guest } from "./browser"
 import type { SavedLogin } from "./chromiumCookies"
-import { loginsFor, mergeLogins, siteCount } from "../shared/browserPasswords"
+import { loginsFor, loginsFromCsv, mergeLogins, siteCount } from "../shared/browserPasswords"
 
 // Les mots de passe importés de Chrome (Settings › Browser), et la connexion
 // qu'un agent demande sans jamais les voir.
@@ -48,7 +48,9 @@ async function load(): Promise<SavedLogin[]> {
 }
 
 async function save(entries: SavedLogin[]): Promise<void> {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error("This Mac's Keychain is not available to store passwords.")
+  // safeStorage : le Trousseau sous macOS, DPAPI (la session Windows) sous
+  // Windows. Sans lui, on ne range rien plutôt que d'écrire en clair.
+  if (!safeStorage.isEncryptionAvailable()) throw new Error("The system's secure storage is not available, so passwords cannot be kept.")
   await writeFile(filePath(), safeStorage.encryptString(JSON.stringify(entries)), { mode: 0o600 })
   await chmod(filePath(), 0o600).catch(() => undefined)
   cache = entries
@@ -124,7 +126,7 @@ export async function fillLogin(guest: Guest, wanted: string, submit: boolean): 
   const accounts = loginsFor(await load(), url)
   if (accounts.length === 0) {
     throw new Error(
-      `no saved password for ${origin}. Ask the user to import their passwords in Zyvro Studio, Settings › Browser (tick "passwords too"), or to sign in themselves.`
+      `no saved password for ${origin}. Ask the user to import their passwords in Zyvro Studio, Settings › Browser (from Chrome, or from a password CSV export), or to sign in themselves.`
     )
   }
   const names = accounts.map((a) => a.username || "(no username)")
@@ -177,3 +179,40 @@ export async function fillLogin(guest: Guest, wanted: string, submit: boolean): 
       : "this step asked only for the username: continue to the next step, then call login again for the password",
   }
 }
+
+// ---- l'import d'un fichier CSV -----------------------------------------
+//
+// Le fichier est choisi ici, dans une fenêtre du système : le rendu ne donne
+// jamais un chemin à lire. On garde le dernier choisi pour proposer de le
+// mettre à la corbeille — et seulement lui : un export contient tous les mots
+// de passe en clair.
+
+let lastCsv: string | null = null
+
+export type CsvImport = { imported: number; skipped: number; file: string } | null
+
+export async function importPasswordsCsv(win: BrowserWindow | null): Promise<CsvImport> {
+  const options = {
+    title: "Import passwords",
+    buttonLabel: "Import",
+    properties: ["openFile" as const],
+    filters: [{ name: "Password export (CSV)", extensions: ["csv"] }],
+  }
+  const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  const file = picked.filePaths[0]
+  if (picked.canceled || !file) return null
+  const text = await readFile(file, "utf8")
+  const { logins, skipped } = loginsFromCsv(text)
+  if (logins.length === 0) throw new Error(`No website password in this file (${skipped} line${skipped === 1 ? "" : "s"} without a web address or a password).`)
+  await storeLogins(logins)
+  lastCsv = file
+  return { imported: logins.length, skipped, file: path.basename(file) }
+}
+
+/** Met à la corbeille le dernier CSV importé (il contient les mots de passe en clair). */
+export async function trashPasswordsCsv(): Promise<void> {
+  if (!lastCsv) throw new Error("No imported file to delete.")
+  await shell.trashItem(lastCsv)
+  lastCsv = null
+}
+

@@ -52,7 +52,8 @@ export async function browserImportStatus(): Promise<BrowserImportStatus> {
           : "Importing is available on macOS only for now.",
       profiles: [],
       last: null,
-      passwords: { count: 0, sites: 0 },
+      // L'import d'un CSV, lui, marche partout.
+      passwords: await passwordsStatus(),
     }
   }
   return { supported: true, reason: "", profiles: listChromiumProfiles(), last: await lastImport(), passwords: await passwordsStatus() }

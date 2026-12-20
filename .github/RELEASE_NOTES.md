@@ -47,6 +47,17 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.109
+
+**Import passwords from a CSV export, on macOS and Windows.** Settings ›
+Browser › "Passwords from a file" reads the export of Chrome's Password
+Manager (Settings › Export passwords), and those of Edge, Brave, Firefox,
+Safari or Bitwarden. It is optional on macOS and the only way on Windows,
+where Chrome locks its own files. The passwords are kept encrypted (Keychain
+on macOS, your Windows session on Windows) for agents to sign in with, on the
+site each belongs to, without ever seeing them. Studio then offers to move the
+file, which holds every password in clear, to the Trash.
+
 ## New in alpha.108
 
 **Agents can sign in without seeing your passwords.** In Settings › Browser,

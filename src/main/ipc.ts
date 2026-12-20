@@ -64,6 +64,7 @@ import { skillCatalogPrompt, skillEnabled } from "../shared/skills"
 import * as agentShells from "./agentShells"
 import { HomeAssistantLink, type HaLiveAgent } from "./homeassistant"
 import { browserImportStatus, clearBrowserData, forgetBrowserPasswords, importBrowserProfile } from "./browserImport"
+import { importPasswordsCsv, trashPasswordsCsv } from "./browserPasswords"
 import type { HaOpenRequest } from "../shared/homeassistant"
 import { hostedAlive, hostedGateway, hostReady, stopHosted } from "./ptyHostClient"
 import { codexMcpArgs, mcpAvailable, mcpServers, mcpTokenEnv, writeMcpConfig } from "./mcp"
@@ -637,6 +638,8 @@ export function registerIpc(onRecents?: () => void): void {
     importBrowserProfile(browser, profile, sites, passwords)
   )
   ipcMain.handle("browser-import:forget-passwords", () => forgetBrowserPasswords())
+  ipcMain.handle("browser-import:passwords-csv", (event) => importPasswordsCsv(BrowserWindow.fromWebContents(event.sender)))
+  ipcMain.handle("browser-import:trash-csv", () => trashPasswordsCsv())
   ipcMain.handle("browser-import:clear", () => clearBrowserData())
   ipcMain.handle("homeassistant:status", async () => {
     await ha.load()

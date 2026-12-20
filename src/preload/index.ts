@@ -620,6 +620,9 @@ const api = {
     run: (browser: string, profile: string, sites: string, passwords: boolean): Promise<BrowserImportResult> =>
       invoke("browser-import:run", browser, profile, sites, passwords),
     forgetPasswords: (): Promise<void> => invoke("browser-import:forget-passwords"),
+    /** Ouvre la fenêtre de choix d'un fichier CSV ; null si on annule. */
+    passwordsCsv: (): Promise<{ imported: number; skipped: number; file: string } | null> => invoke("browser-import:passwords-csv"),
+    trashCsv: (): Promise<void> => invoke("browser-import:trash-csv"),
     clear: (): Promise<number> => invoke("browser-import:clear"),
   },
   // Home Assistant (main/homeassistant) : le lien que la personne allume.

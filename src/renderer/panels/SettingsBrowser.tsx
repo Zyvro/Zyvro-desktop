@@ -14,6 +14,8 @@ import type { BrowserImportResult, BrowserProfileInfo } from "../../shared/brows
 // lance qu'au clic, c'est lui qui fait poser la question du Trousseau.
 
 const KEY = ["browser-import"]
+// La corbeille porte un autre nom sous Windows.
+const TRASH = navigator.userAgent.includes("Windows") ? "Recycle Bin" : "Trash"
 const bouton =
   "h-8 shrink-0 rounded-md border border-white/10 px-3 text-[12px] hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
 
@@ -52,6 +54,7 @@ export function SettingsBrowser(): JSX.Element | null {
   const [error, setError] = useState("")
   const [done, setDone] = useState<BrowserImportResult | null>(null)
   const [cleared, setCleared] = useState<number | null>(null)
+  const [csv, setCsv] = useState<{ imported: number; skipped: number; file: string; trashed: boolean } | null>(null)
   if (!status) return null
 
   const run = async (p: BrowserProfileInfo, siteList: string, passwords: boolean): Promise<void> => {
@@ -76,6 +79,34 @@ export function SettingsBrowser(): JSX.Element | null {
     try {
       setCleared(await window.zyvro.browserImport.clear())
       await queryClient.invalidateQueries({ queryKey: KEY })
+    } catch (err) {
+      setError(cleanError(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const importCsv = async (): Promise<void> => {
+    setBusy("csv")
+    setError("")
+    setCsv(null)
+    try {
+      const result = await window.zyvro.browserImport.passwordsCsv()
+      if (result) setCsv({ ...result, trashed: false })
+      await queryClient.invalidateQueries({ queryKey: KEY })
+    } catch (err) {
+      setError(cleanError(err))
+    } finally {
+      setBusy("")
+    }
+  }
+
+  const trashCsv = async (): Promise<void> => {
+    setBusy("trash")
+    setError("")
+    try {
+      await window.zyvro.browserImport.trashCsv()
+      setCsv((c) => (c ? { ...c, trashed: true } : c))
     } catch (err) {
       setError(cleanError(err))
     } finally {
@@ -208,6 +239,35 @@ export function SettingsBrowser(): JSX.Element | null {
               onClick={() => void run(lastProfile, last.sites.join(", "), last.passwords !== undefined)}
             >
               Import again
+            </button>
+          )}
+        </div>
+      )}
+
+      <h2 className="mt-10 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Passwords from a file</h2>
+      <div className="flex items-start justify-between gap-6 border-b border-white/[0.06] py-4">
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-foreground">Import a password export (CSV)</p>
+          <p className="mt-0.5 text-[12px] text-muted-foreground">
+            Optional, and the only way on Windows. In Chrome: Password Manager › Settings › Export passwords (Edge, Brave,
+            Firefox, Safari and Bitwarden exports work too). Studio keeps the passwords encrypted for agents to sign in with,
+            only on the site each one belongs to; they never see them. The file holds every password in clear: delete it after.
+          </p>
+        </div>
+        <button type="button" className={bouton} disabled={busy !== ""} onClick={() => void importCsv()}>
+          {busy === "csv" ? "Importing…" : "Choose file…"}
+        </button>
+      </div>
+      {csv && (
+        <div className="mt-3 flex items-center justify-between gap-4 rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">
+          <p className="min-w-0 text-[12px] text-emerald-300">
+            Imported {csv.imported.toLocaleString()} password{csv.imported === 1 ? "" : "s"} from {csv.file}
+            {csv.skipped ? ` (${csv.skipped.toLocaleString()} line${csv.skipped === 1 ? "" : "s"} without a web address or a password left out)` : ""}.
+            {csv.trashed ? ` The file is in the ${TRASH}: empty it to be sure.` : ""}
+          </p>
+          {!csv.trashed && (
+            <button type="button" className={cn(bouton, "border-amber-400/40 text-amber-300")} disabled={busy !== ""} onClick={() => void trashCsv()}>
+              {busy === "trash" ? "Moving…" : `Move the file to the ${TRASH}`}
             </button>
           )}
         </div>

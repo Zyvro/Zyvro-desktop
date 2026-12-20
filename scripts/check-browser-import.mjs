@@ -173,6 +173,28 @@ check("mot de passe vide laissé", c.loginFromRow(loginRow({ password_value: new
   }
 }
 
+// 8. **Les exports CSV** (le seul moyen sous Windows) : colonnes lues par leur
+//    nom, guillemets et virgules dans un mot de passe, BOM, lignes Android.
+{
+  const chrome = '\uFEFFname,url,username,password,note\r\n' +
+    'github.com,https://github.com/login,me,"p,a""ss",\r\n' +
+    'app,android://abc@com.app/,x,y,\r\n' +
+    'amazon,https://www.amazon.fr/ap/signin,me@x.fr,"multi\nline",\r\n' +
+    'nopass,https://nopass.com/,me,,\r\n'
+  const r = pw.loginsFromCsv(chrome)
+  check("CSV Chrome : guillemets doublés, virgule et saut de ligne dans un mot de passe", r.logins.length === 2 && r.logins[0].password === 'p,a"ss' && r.logins[1].password === "multi\nline", JSON.stringify(r))
+  check("CSV Chrome : origine, identifiant ; Android et vide comptés", r.logins[0].origin === "https://github.com" && r.logins[1].username === "me@x.fr" && r.skipped === 2)
+  const firefox = '"url","username","password","httpRealm","formActionOrigin"\n"https://news.ycombinator.com","pg","hn1","",""\n'
+  check("CSV Firefox", pw.loginsFromCsv(firefox).logins[0]?.origin === "https://news.ycombinator.com")
+  const safari = "Title,URL,Username,Password,Notes,OTPAuth\nX,https://x.com/,me,s,,\n"
+  check("CSV Safari (colonnes en majuscules)", pw.loginsFromCsv(safari).logins[0]?.password === "s")
+  const bitwarden = "folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,GH,,,0,github.com,me,bw,\n"
+  check("CSV Bitwarden, adresse sans schéma → https", pw.loginsFromCsv(bitwarden).logins[0]?.origin === "https://github.com")
+  let refused = null
+  try { pw.loginsFromCsv("a,b\n1,2\n") } catch (e) { refused = e.message }
+  check("un CSV qui n'est pas un export est refusé en le disant", /url and password columns/.test(refused ?? ""), String(refused))
+}
+
 // 7. **Le masquage.** La lecture de page ne rend jamais la valeur d'un champ
 //    mot de passe ni d'un champ rempli par Studio.
 {
