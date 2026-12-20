@@ -28,6 +28,7 @@ import type { AgentSettings, SkillCatalog, SkillPack } from "../shared/skills"
 import type { AgentShellRecord, NativeSpec } from "../shared/agentShell"
 import type { MenuNode } from "../shared/menuTree"
 import type { HaOpenRequest, HaStatus } from "../shared/homeassistant"
+import type { BrowserImportResult, BrowserImportStatus } from "../shared/browserImport"
 export type { AgentShellRecord, NativeSpec }
 export type { AgentKind }
 export type { HaStatus }
@@ -611,6 +612,14 @@ const api = {
     chooseFolder: (): Promise<CaptureSettingsView> => invoke("capture:choose-folder"),
     /** Lancer une capture (image) ou un enregistrement (vidéo), sans l'icône. */
     start: (kind: "image" | "video"): Promise<boolean> => invoke("capture:start", kind),
+  },
+  // Settings › Browser (main/browserImport) : importer les connexions d'un
+  // profil Chromium dans le navigateur de Studio, ou les effacer toutes.
+  browserImport: {
+    status: (): Promise<BrowserImportStatus> => invoke("browser-import:status"),
+    run: (browser: string, profile: string, sites: string): Promise<BrowserImportResult> =>
+      invoke("browser-import:run", browser, profile, sites),
+    clear: (): Promise<void> => invoke("browser-import:clear"),
   },
   // Home Assistant (main/homeassistant) : le lien que la personne allume.
   homeAssistant: {

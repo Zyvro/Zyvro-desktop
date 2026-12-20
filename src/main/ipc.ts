@@ -63,6 +63,7 @@ import { sanitizeAgentSettings } from "../shared/settings"
 import { skillCatalogPrompt, skillEnabled } from "../shared/skills"
 import * as agentShells from "./agentShells"
 import { HomeAssistantLink, type HaLiveAgent } from "./homeassistant"
+import { browserImportStatus, clearBrowserData, importBrowserProfile } from "./browserImport"
 import type { HaOpenRequest } from "../shared/homeassistant"
 import { hostedAlive, hostedGateway, hostReady, stopHosted } from "./ptyHostClient"
 import { codexMcpArgs, mcpAvailable, mcpServers, mcpTokenEnv, writeMcpConfig } from "./mcp"
@@ -629,6 +630,13 @@ export function registerIpc(onRecents?: () => void): void {
     for (const win of studioWindows()) if (!win.isDestroyed()) win.webContents.send("homeassistant:changed", status)
   })
   void ha.start().catch((err: Error) => console.warn(`[homeassistant] start failed: ${err.message}`))
+  // Settings › Browser : les connexions d'un profil Chrome, Brave, Arc…
+  // recopiées dans le navigateur de Studio (main/browserImport).
+  ipcMain.handle("browser-import:status", () => browserImportStatus())
+  ipcMain.handle("browser-import:run", (_event, browser: unknown, profile: unknown, sites: unknown) =>
+    importBrowserProfile(browser, profile, sites)
+  )
+  ipcMain.handle("browser-import:clear", () => clearBrowserData())
   ipcMain.handle("homeassistant:status", async () => {
     await ha.load()
     return ha.status()

@@ -184,7 +184,8 @@ export type ShotResult = { content: Array<{ type: string; text?: string; data?: 
 export const browserOpenTool = {
   name: TOOL_BROWSER_OPEN,
   description:
-    "Open a page in Zyvro Studio's own test browser — a tab inside the IDE, with its own session, so it never touches the user's browser or their logins. " +
+    "Open a page in Zyvro Studio's own test browser — a tab inside the IDE, with its own session, so it never touches the user's own browser. " +
+    "It is signed in only where the user signed in inside it, or to the sites they imported from Chrome, Brave or Arc in Settings › Browser; when a page asks to sign in, ask the user to import their sign-ins there rather than typing a password. " +
     "Any http or https address, unless the project narrows it with a .zyvro/browser.json allow list. " +
     "Pass go instead of url to move through this tab's history.",
   inputSchema: {

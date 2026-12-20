@@ -9,6 +9,7 @@ import { SettingsAgents } from "./SettingsAgents"
 import { SettingsPlugins } from "./SettingsPlugins"
 import { SettingsSkills } from "./SettingsSkills"
 import { SettingsHomeAssistant } from "./SettingsHomeAssistant"
+import { SettingsBrowser } from "./SettingsBrowser"
 import { SETTINGS_PAGES, useSettingsPage } from "~/state/settingsPage"
 import { useAccount, useSignOut } from "~/lib/account"
 import { SignInDialog } from "./SignInDialog"
@@ -322,6 +323,7 @@ export function SettingsTab() {
           {page === "skills" && <SettingsSkills />}
           {page === "appearance" && <AgentChatSection />}
           {page === "capture" && <CaptureSection />}
+          {page === "browser" && <SettingsBrowser />}
           {page === "homeassistant" && <SettingsHomeAssistant />}
         </div>
       </div>

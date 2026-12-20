@@ -47,6 +47,17 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.106
+
+**Bring your sign-ins to Studio's browser.** Settings › Browser lists the
+Chrome, Brave, Arc, Edge, Vivaldi, Chromium and Opera profiles on your Mac.
+Import one, for every site or only the ones you name, and the Browser tab and
+your agents (from Studio or Home Assistant) open your usual sites already
+signed in. Only cookies are copied, never passwords or history; macOS asks
+first whether Studio may read the browser's key from the Keychain. "Sign out"
+erases everything Studio's browser holds. macOS only: Chrome on Windows locks
+its cookies to itself.
+
 ## New in alpha.105
 
 **Agent states in Home Assistant match what you see.** An agent that launched
