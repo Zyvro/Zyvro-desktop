@@ -3,6 +3,7 @@ import path from "node:path"
 import { askHost, browserHost, registerIpc, disposeWorkspace, setStudioOpener, workspaceFor } from "./ipc"
 import { startShotsServer } from "./shots"
 import { BROWSER_PARTITION, noteRequest } from "./browser"
+import { moveTabSignIns } from "./browserImport"
 import { loadRecents, loadSession, recentFiles } from "./recents"
 import { bundledBinary } from "./daemon"
 import { prepare as prepareCliPath, scrubParentAgentEnv } from "./cli"
@@ -245,7 +246,7 @@ function createWindow(): BrowserWindow {
   // Ce qu'une <webview> a le droit d'être, décidé ici et pas dans le HTML qui
   // la demande : les préférences arrivent du rendu, et un rendu compromis
   // demanderait Node dans la page qu'il affiche. On les remplace.
-  win.webContents.on("will-attach-webview", (_event, webPreferences, params) => {
+  win.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     delete webPreferences.preload
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true
@@ -257,8 +258,18 @@ function createWindow(): BrowserWindow {
     // Désactivées, `confirm` rend « non » et la page continue.
     webPreferences.disableDialogs = true
     // Une seule session, la sienne : ni celle de l'application, ni celle du
-    // navigateur de la personne.
-    params.partition = BROWSER_PARTITION
+    // navigateur de la personne. Réécrire `params.partition` ici ne change
+    // RIEN sous Electron 44 : la session de l'invité est déjà choisie d'après
+    // l'attribut. Jusqu'à l'alpha.106, l'onglet Browser tournait donc dans la
+    // session par défaut de l'app, et les connexions importées (écrites dans
+    // BROWSER_PARTITION) n'y arrivaient pas : Amazon, YouTube, Google
+    // demandaient de se connecter. L'attribut est posé par BrowserTab ; une
+    // <webview> qui en demande une autre n'est pas attachée du tout.
+    if (params.partition !== BROWSER_PARTITION) {
+      console.error(`[browser] <webview> refusée : partition ${JSON.stringify(params.partition)}`)
+      event.preventDefault()
+      return
+    }
     params.allowpopups = "false"
   })
 
@@ -788,6 +799,7 @@ if (!app.requestSingleInstanceLock()) {
     // une page ordinaire fait des centaines de requêtes réussies, et elles
     // chasseraient du journal la seule qui explique la panne.
     const browsing = session.fromPartition(BROWSER_PARTITION)
+    void moveTabSignIns().catch((err) => console.error("[browser] déplacement des connexions :", err))
     // Aucune permission accordée dans le navigateur de test : ni caméra, ni
     // micro, ni position, ni notifications. Un agent qui clique dans une page
     // n'est pas quelqu'un qui peut dire oui à sa place.

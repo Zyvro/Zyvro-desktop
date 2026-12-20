@@ -1,3 +1,9 @@
+// La session du navigateur de Studio : les onglets Browser (attribut
+// `partition` de la <webview>, renderer) et les vues sans tête (main/browser)
+// la partagent, et l'import des connexions y écrit. Ici, dans shared, parce
+// que les deux côtés doivent écrire exactement la même chaîne.
+export const BROWSER_PARTITION = "persist:zyvro-browser"
+
 // Ce que Settings › Browser montre de l'import des connexions d'un navigateur
 // Chromium (main/browserImport, main/chromiumCookies).
 
@@ -21,6 +27,8 @@ export type BrowserImportResult = {
   /** Le nombre de sites (hôtes) qui ont reçu au moins un cookie. */
   sitesCount: number
   skipped: { expired: number; partitioned: number; undecryptable: number; refused: number }
+  /** Les pages ouvertes rechargées pour qu'elles voient les connexions. */
+  reloaded?: number
 }
 
 export type BrowserImportStatus = {

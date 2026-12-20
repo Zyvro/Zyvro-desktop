@@ -33,7 +33,8 @@ import { markCaptureWindow } from "./windows"
 // photographier, relire les journaux. Les outils MCP qui les appellent vivent
 // dans shots.ts, avec le serveur qui les sert déjà.
 
-export const BROWSER_PARTITION = "persist:zyvro-browser"
+export { BROWSER_PARTITION } from "../shared/browserImport"
+import { BROWSER_PARTITION } from "../shared/browserImport"
 
 export const TOOL_BROWSER_OPEN = "zyvro_browser_open"
 export const TOOL_BROWSER_READ = "zyvro_browser_read"

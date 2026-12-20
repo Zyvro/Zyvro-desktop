@@ -47,6 +47,16 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.107
+
+**Imported sign-ins now work in the Browser tab.** The Browser tab was running
+in the app's own session instead of the browser's, so it never saw the
+sign-ins imported from Chrome: Amazon, YouTube and Google asked you to sign
+in, while pages opened by agents in the background were fine. The tab now
+uses the browser session, and the sign-ins you had made by hand in the tab
+are moved there once, at the first launch. After an import or "Sign out",
+the pages already open reload.
+
 ## New in alpha.106
 
 **Bring your sign-ins to Studio's browser.** Settings › Browser lists the

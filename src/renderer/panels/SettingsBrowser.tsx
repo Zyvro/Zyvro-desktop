@@ -39,20 +39,24 @@ function summary(r: BrowserImportResult): string {
   )
 }
 
+function reloadedNote(count: number): string {
+  return count > 0 ? ` ${count} open page${count === 1 ? " was" : "s were"} reloaded.` : ""
+}
+
 export function SettingsBrowser(): JSX.Element | null {
   const { data: status } = useQuery({ queryKey: KEY, queryFn: () => window.zyvro.browserImport.status() })
   const [sites, setSites] = useState("")
   const [busy, setBusy] = useState("")
   const [error, setError] = useState("")
   const [done, setDone] = useState<BrowserImportResult | null>(null)
-  const [cleared, setCleared] = useState(false)
+  const [cleared, setCleared] = useState<number | null>(null)
   if (!status) return null
 
   const run = async (p: BrowserProfileInfo, siteList: string): Promise<void> => {
     setBusy(`${p.browser}/${p.profile}`)
     setError("")
     setDone(null)
-    setCleared(false)
+    setCleared(null)
     try {
       setDone(await window.zyvro.browserImport.run(p.browser, p.profile, siteList))
       await queryClient.invalidateQueries({ queryKey: KEY })
@@ -68,8 +72,7 @@ export function SettingsBrowser(): JSX.Element | null {
     setError("")
     setDone(null)
     try {
-      await window.zyvro.browserImport.clear()
-      setCleared(true)
+      setCleared(await window.zyvro.browserImport.clear())
       await queryClient.invalidateQueries({ queryKey: KEY })
     } catch (err) {
       setError(cleanError(err))
@@ -149,8 +152,17 @@ export function SettingsBrowser(): JSX.Element | null {
       )}
 
       {error && <p className="mt-3 text-[12px] text-red-400">{error}</p>}
-      {done && <p className="mt-3 text-[12px] text-emerald-300">Imported {summary(done)}</p>}
-      {cleared && <p className="mt-3 text-[12px] text-emerald-300">Studio's browser is signed out of every site.</p>}
+      {done && (
+        <p className="mt-3 text-[12px] text-emerald-300">
+          Imported {summary(done)}
+          {reloadedNote(done.reloaded ?? 0)}
+        </p>
+      )}
+      {cleared !== null && (
+        <p className="mt-3 text-[12px] text-emerald-300">
+          Studio's browser is signed out of every site.{reloadedNote(cleared)}
+        </p>
+      )}
 
       {last && !done && (
         <div className="mt-6 flex items-center justify-between gap-4 rounded-lg border border-white/[0.08] bg-white/[0.02] p-3">

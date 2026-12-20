@@ -119,6 +119,18 @@ try {
   rmSync(home, { recursive: true, force: true })
 }
 
+// 5. **La session de l'onglet Browser.** Sous Electron 44, réécrire
+//    `params.partition` dans `will-attach-webview` ne change rien : l'onglet
+//    tournait dans la session de l'app et ne voyait aucune connexion importée
+//    (alpha.106). L'attribut doit être posé sur la <webview>, et le principal
+//    refuser une autre partition plutôt que croire la corriger.
+const { readFileSync } = await import("node:fs")
+const tab = readFileSync(path.join(ROOT, "src/renderer/panels/BrowserTab.tsx"), "utf8")
+const main = readFileSync(path.join(ROOT, "src/main/index.ts"), "utf8")
+check("la <webview> porte partition={BROWSER_PARTITION}", /<webview[\s\S]*?partition=\{BROWSER_PARTITION\}/.test(tab))
+check("le principal ne réécrit pas params.partition", !/params\.partition\s*=[^=]/.test(main))
+check("le principal refuse une autre partition", /params\.partition !== BROWSER_PARTITION[\s\S]{0,200}preventDefault\(\)/.test(main))
+
 if (failures) {
   console.error(`\n${failures} échec(s)`)
   process.exit(1)

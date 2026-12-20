@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { app, session } from "electron"
-import { BROWSER_PARTITION } from "./browser"
+import { BROWSER_PARTITION, openViews } from "./browser"
 import {
   CHROMIUM_BROWSERS,
   chromiumKey,
@@ -52,6 +52,22 @@ export async function browserImportStatus(): Promise<BrowserImportStatus> {
     }
   }
   return { supported: true, reason: "", profiles: listChromiumProfiles(), last: await lastImport() }
+}
+
+// Les pages déjà ouvertes (onglets Browser, vues sans tête) gardent ce que le
+// site a rendu avant l'import : Amazon ouvert au démarrage, ou restauré avec
+// l'onglet, affiche « Identifiez-vous » tant qu'on ne recharge pas, alors que
+// les cookies sont là. Vu chez l'utilisateur juste après l'alpha.106 : on
+// recharge donc tout ce qui est une page web, après un import comme après
+// « Sign out ».
+function reloadOpenPages(): number {
+  let reloaded = 0
+  for (const guest of openViews()) {
+    if (!/^https?:/i.test(guest.contents.getURL())) continue
+    guest.contents.reload()
+    reloaded++
+  }
+  return reloaded
 }
 
 /** Le mot de passe des cookies, demandé au Trousseau : macOS demande d'abord la permission. */
@@ -123,15 +139,69 @@ export async function importBrowserProfile(browserId: unknown, profile: unknown,
     imported,
     sitesCount: domains.size,
     skipped: { expired: skipped.expired, partitioned: skipped.partitioned, undecryptable: skipped.undecryptable, refused },
+    reloaded: reloadOpenPages(),
   }
   await writeFile(recordPath(), JSON.stringify(result, null, 2)).catch(() => undefined)
   return result
 }
 
+const MOVED = "browser-signins-moved"
+
+// Jusqu'à l'alpha.106, l'onglet Browser tournait par erreur dans la session
+// par défaut de l'app (voir `will-attach-webview` dans main/index) : les
+// connexions faites à la main dans l'onglet y sont restées. Au premier
+// démarrage qui corrige ça, on les déplace dans BROWSER_PARTITION — sans
+// écraser ce qui y est déjà (un import récent est plus frais) — puis on les
+// retire de la session de l'app, où une page n'a rien à faire. Une seule fois :
+// un fichier marque que c'est fait. L'interface de Studio n'a pas de cookies
+// à elle ; on laisse quand même tout ce qui est local ou zyv.ro.
+export async function moveTabSignIns(): Promise<void> {
+  const marker = path.join(app.getPath("userData"), MOVED)
+  try {
+    await readFile(marker)
+    return
+  } catch {
+    // Pas encore fait.
+  }
+  const from = session.defaultSession.cookies
+  const to = session.fromPartition(BROWSER_PARTITION).cookies
+  let moved = 0
+  for (const c of await from.get({})) {
+    const host = (c.domain ?? "").replace(/^\./, "")
+    if (!host || host === "localhost" || /^[\d.]+$/.test(host) || host === "zyv.ro" || host.endsWith(".zyv.ro")) continue
+    const url = `${c.secure ? "https" : "http"}://${host}${c.path ?? "/"}`
+    try {
+      const already = await to.get({ url, name: c.name })
+      if (already.length === 0) {
+        await to.set({
+          url,
+          name: c.name,
+          value: c.value,
+          ...(c.hostOnly ? {} : { domain: c.domain }),
+          path: c.path,
+          secure: c.secure,
+          httpOnly: c.httpOnly,
+          ...(c.session ? {} : { expirationDate: c.expirationDate }),
+          sameSite: c.sameSite,
+        })
+        moved++
+      }
+      await from.remove(url, c.name)
+    } catch {
+      // Un cookie que Chromium refuse de reposer : on le laisse où il est.
+    }
+  }
+  await to.flushStore()
+  await from.flushStore()
+  await writeFile(marker, `${new Date().toISOString()} ${moved}\n`).catch(() => undefined)
+  if (moved) console.log(`[browser] ${moved} connexions de l'onglet Browser déplacées dans sa session`)
+}
+
 /** Déconnecte le navigateur de Studio de partout : cookies et données des sites. */
-export async function clearBrowserData(): Promise<void> {
+export async function clearBrowserData(): Promise<number> {
   const browsing = session.fromPartition(BROWSER_PARTITION)
   await browsing.clearStorageData()
   await browsing.clearCache()
   await writeFile(recordPath(), "null").catch(() => undefined)
+  return reloadOpenPages()
 }

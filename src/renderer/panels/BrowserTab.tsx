@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Code2, RotateCw } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useWorkspace } from "~/state/workspace"
 import { Splitter } from "~/panels/Splitter"
+import { BROWSER_PARTITION } from "../../shared/browserImport"
 
 // Le navigateur de test : un onglet de l'IDE, et la page que l'agent pilote.
 //
@@ -263,9 +264,11 @@ export function BrowserTab({ tabId, url }: { tabId: string; url: string }) {
       <webview
         ref={attach}
         src={home}
-        // La session est fixée par le processus principal dans
-        // `will-attach-webview` : l'écrire ici aussi ferait deux endroits qui
-        // décident de la même chose, et c'est celui d'en face qui gagne.
+        // La session du navigateur de Studio. Elle doit être écrite ici : le
+        // principal ne peut plus la changer dans `will-attach-webview` (sans
+        // effet sous Electron 44, l'onglet tournait dans la session de l'app) ;
+        // il refuse seulement une <webview> qui en demanderait une autre.
+        partition={BROWSER_PARTITION}
         className="min-h-0 flex-1 bg-white"
       />
 
