@@ -725,7 +725,8 @@ export function parseTranscript(kind: AgentKind, raw: string): Turn[] {
 
     if (kind === "claude") {
       const content = obj.message?.content
-      if (obj.type === "user") {
+      // Le résumé d'une compaction n'est pas un message de la personne.
+      if (obj.type === "user" && obj.isCompactSummary !== true) {
         const text =
           typeof content === "string"
             ? content

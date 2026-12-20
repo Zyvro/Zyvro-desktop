@@ -83,6 +83,34 @@ eq(
 )
 eq("claude : ni un rappel système", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), user("<system-reminder>x</system-reminder>"))), "idle")
 eq("claude : une vraie demande, si", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), user("relance les tests"))), "working")
+
+// Compaction : le résumé a la forme d'une demande et n'en est pas une (Rattle,
+// 20/12 : « au travail » des heures après la fin).
+eq(
+  "claude : le résumé d'une compaction ne relance pas de tour",
+  h.transcriptPhase("claude", lines(user("x"), assistant("end_turn", "ok"), { type: "system", subtype: "turn_duration" }, { type: "system", subtype: "compact_boundary" }, { type: "user", isCompactSummary: true, message: { role: "user", content: "This session is being continued from a previous conversation" } })),
+  "idle"
+)
+
+// Tâches de fond : tour fini, sous-agents encore lancés = au travail.
+{
+  const T = "2026-12-20T13:55:00.000Z"
+  const now = Date.parse("2026-12-20T14:00:00.000Z")
+  const launched = (r) => ({ type: "user", timestamp: T, message: { role: "user", content: [{ type: "tool_result", content: "ok" }] }, toolUseResult: r })
+  const notified = (id, status = "completed") => user(`<task-notification>\n<task-id>${id}</task-id>\n<status>${status}</status>\n</task-notification>`)
+  const agent = launched({ isAsync: true, status: "async_launched", agentId: "a1" })
+  const bash = launched({ backgroundTaskId: "b1" })
+  const flow = launched({ status: "async_launched", taskId: "w1", taskType: "local_workflow" })
+  eq("fond : un sous-agent lancé compte", h.pendingBackground("claude", lines(agent), now), 1)
+  eq("fond : commande + workflow + sous-agent", h.pendingBackground("claude", lines(agent, bash, flow), now), 3)
+  eq("fond : la notification le retire, quel que soit son statut", h.pendingBackground("claude", lines(agent, bash, notified("a1"), notified("b1", "failed")), now), 0)
+  eq("fond : un sous-agent relancé par message recompte", h.pendingBackground("claude", lines(agent, notified("a1"), launched({ resumedAgentId: "a1" })), now), 1)
+  eq("fond : un résultat terminé (pas async) ne compte pas", h.pendingBackground("claude", lines(launched({ status: "completed", agentId: "a2" })), now), 0)
+  eq("fond : trop vieux, oublié", h.pendingBackground("claude", lines(agent), now + h.BACKGROUND_MAX_MS), 0)
+  eq("fond : codex n'en a pas", h.pendingBackground("codex", lines(agent), now), 0)
+  eq("état : tour fini mais fond en cours = au travail", h.agentState({ kind: "claude", phase: "idle", hasTranscript: true, quietMs: 60000, background: 2 }), "working")
+  eq("état : tour fini, rien en fond = au repos", h.agentState({ kind: "claude", phase: "idle", hasTranscript: true, quietMs: 60000, background: 0 }), "idle")
+}
 eq("claude : une sous-tâche ne compte pas", h.transcriptPhase("claude", lines(assistant("end_turn", "ok"), { ...user("x"), isSidechain: true })), "idle")
 eq("claude : rien de lisible", h.transcriptPhase("claude", "pas du json\n"), null)
 

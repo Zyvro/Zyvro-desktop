@@ -158,6 +158,11 @@ export function transcriptPhase(kind: AgentKind, raw: string): TranscriptPhase {
         const stop = obj.message?.stop_reason
         phase = stop === "tool_use" ? "tool" : stop === null || stop === undefined ? "working" : "idle"
       } else if (obj.type === "user" && obj.isMeta !== true) {
+        // Le résumé qu'écrit une compaction (« This session is being
+        // continued… ») a la forme d'une demande, et n'en est pas une : rien ne
+        // lui répond. Une session finie depuis des heures restait « au
+        // travail » après une compaction automatique (Rattle, 20/12).
+        if (obj.isCompactSummary === true) continue
         const content = obj.message?.content
         const text = textOf(content).trimStart()
         if (text.startsWith("[Request interrupted by user")) phase = "idle"
@@ -182,6 +187,62 @@ export function transcriptPhase(kind: AgentKind, raw: string): TranscriptPhase {
   return phase
 }
 
+/**
+ * Les tâches de fond qu'un agent Claude a lancées et dont il n'a pas encore eu
+ * la fin : sous-agents, commandes, workflows.
+ *
+ * Un agent qui lance un sous-agent en arrière-plan finit son tour tout de
+ * suite (« je te préviens quand c'est fini ») ; le journal dit « tour fini » et
+ * la session passait « au repos » alors qu'elle travaille encore, et reprend
+ * seule quand la tâche se termine (golf et coherence, 20/12 : « au repos »
+ * pendant que leurs sous-agents tournaient, et un « a fini son tour » à chaque
+ * notification).
+ *
+ * Le journal écrit les deux bouts. Le lancement est dans le `toolUseResult` de
+ * l'outil : `agentId` avec `status: "async_launched"` (sous-agent),
+ * `backgroundTaskId` (commande), `taskId` avec `status: "async_launched"`
+ * (workflow), `resumedAgentId` (un sous-agent relancé par un message). La fin
+ * est une `<task-notification>` qui nomme `<task-id>`, quel que soit son
+ * statut (fini, échoué, arrêté).
+ *
+ * Une tâche lancée il y a plus de `BACKGROUND_MAX_MS` sans nouvelles ne compte
+ * plus : Claude Code redémarré ne la rapporte jamais, et une session ne doit
+ * pas rester « au travail » pour toujours sur une commande disparue.
+ */
+export const BACKGROUND_MAX_MS = 6 * 3600_000
+
+export function pendingBackground(kind: AgentKind, raw: string, now = Date.now()): number {
+  if (kind !== "claude") return 0
+  const pending = new Map<string, number>()
+  for (const line of raw.split("\n")) {
+    // Filtre bon marché avant JSON.parse : un journal fait des centaines de
+    // milliers de lignes, presque aucune ne parle de tâche de fond.
+    if (!line.includes("task-notification") && !line.includes("async_launched") && !line.includes("backgroundTaskId") && !line.includes("resumedAgentId")) continue
+    let obj: Record<string, any>
+    try {
+      obj = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (!obj || typeof obj !== "object" || obj.isSidechain === true || obj.type !== "user") continue
+    const at = Date.parse(obj.timestamp ?? "") || now
+    const result = obj.toolUseResult
+    if (result && typeof result === "object") {
+      const ids = [
+        result.status === "async_launched" ? (result.agentId ?? result.taskId) : null,
+        result.backgroundTaskId,
+        result.resumedAgentId,
+      ]
+      for (const id of ids) if (typeof id === "string" && id) pending.set(id, at)
+    }
+    const text = textOf(obj.message?.content)
+    for (const match of text.matchAll(/<task-notification>[\s\S]*?<task-id>([^<\s]+)<\/task-id>/g)) pending.delete(match[1])
+  }
+  let count = 0
+  for (const at of pending.values()) if (now - at < BACKGROUND_MAX_MS) count++
+  return count
+}
+
 /** Les harnais dont Studio sait lire le journal. */
 export function readsTranscript(kind: AgentKind): boolean {
   return kind === "claude" || speaksCodex(kind)
@@ -195,10 +256,18 @@ export function readsTranscript(kind: AgentKind): boolean {
  * « unknown ». Un journal pas encore écrit — la session ouverte, rien envoyé —
  * c'est un agent au repos.
  */
-export function agentState(input: { kind: AgentKind; phase: TranscriptPhase; hasTranscript: boolean; quietMs: number }): AgentState {
+export function agentState(input: {
+  kind: AgentKind
+  phase: TranscriptPhase
+  hasTranscript: boolean
+  quietMs: number
+  /** Tâches de fond encore en cours (voir pendingBackground). */
+  background?: number
+}): AgentState {
   if (!readsTranscript(input.kind)) return "unknown"
-  if (!input.hasTranscript || input.phase === null) return "idle"
-  if (input.phase === "idle") return "idle"
+  // Tour fini mais sous-agents ou commandes encore lancés : l'agent reprendra
+  // seul quand ils rendront compte. Pour la personne, il travaille.
+  if (!input.hasTranscript || input.phase === null || input.phase === "idle") return (input.background ?? 0) > 0 ? "working" : "idle"
   // Un écran calme ne suffit pas : le modèle qui réfléchit sans rien dessiner,
   // ou un harnais qui a fini sans l'écrire, n'attendent personne. Seul un appel
   // d'outil resté sans résultat, écran figé, est une attente.
@@ -251,6 +320,8 @@ export type HaSession = {
   last_user: string
   last_assistant: string
   updated_at: string | null
+  /** Tâches de fond (sous-agents, commandes) encore en cours. */
+  background: number
 }
 
 export function haSession(input: {
@@ -259,6 +330,7 @@ export function haSession(input: {
   state: AgentState
   turns: Turn[]
   updatedAt: number | null
+  background?: number
 }): HaSession {
   const { user, assistant } = lastExchange(input.turns)
   return {
@@ -272,6 +344,7 @@ export function haSession(input: {
     last_user: user,
     last_assistant: assistant,
     updated_at: input.updatedAt ? new Date(input.updatedAt).toISOString() : null,
+    background: input.background ?? 0,
   }
 }
 

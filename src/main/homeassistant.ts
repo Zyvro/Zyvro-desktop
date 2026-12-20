@@ -19,6 +19,7 @@ import {
   recentTurns,
   retryDelay,
   transcriptPhase,
+  pendingBackground,
   type HaBrowserArgs,
   type HaCommand,
   type HaSession,
@@ -136,7 +137,7 @@ function sanitizeStored(raw: unknown): Stored {
 
 // ---- le journal de chaque session, relu seulement quand il change ----
 
-type Cached = { file: string | null; size: number; mtime: number; phase: ReturnType<typeof transcriptPhase>; turns: Turn[]; checked: number }
+type Cached = { file: string | null; size: number; mtime: number; phase: ReturnType<typeof transcriptPhase>; background: number; turns: Turn[]; checked: number }
 
 export class HomeAssistantLink {
   private stored: Stored = { ...DEFAULTS }
@@ -687,15 +688,16 @@ export class HomeAssistantLink {
       return haSession({
         record,
         project: agent.project,
-        state: agentState({ kind: record.kind, phase: read.phase, hasTranscript: read.file !== null, quietMs: agent.quietMs }),
+        state: agentState({ kind: record.kind, phase: read.phase, hasTranscript: read.file !== null, quietMs: agent.quietMs, background: read.background }),
         turns: read.turns,
         updatedAt: read.mtime || null,
+        background: read.background,
       })
     })
   }
 
   private readState(record: AgentShellRecord): Cached {
-    const empty: Cached = { file: null, size: 0, mtime: 0, phase: null, turns: [], checked: Date.now() }
+    const empty: Cached = { file: null, size: 0, mtime: 0, phase: null, background: 0, turns: [], checked: Date.now() }
     if (!record.sessionId || !readsTranscript(record.kind)) return empty
     let cached = this.cache.get(record.id)
     // Le chemin d'un journal de codex se cherche dans toute l'arborescence : on
@@ -716,6 +718,7 @@ export class HomeAssistantLink {
         size: info.size,
         mtime: info.mtimeMs,
         phase: transcriptPhase(record.kind, raw),
+        background: pendingBackground(record.kind, raw),
         turns: parseTranscript(record.kind, raw).slice(-40),
         checked: Date.now(),
       }

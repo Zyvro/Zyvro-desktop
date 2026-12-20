@@ -47,6 +47,15 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.105
+
+**Agent states in Home Assistant match what you see.** An agent that launched
+sub-agents or commands in the background and ended its turn now counts as
+working until they report back, with the number of background tasks shown;
+before, it read as idle while they ran. A session whose conversation was
+compacted no longer reads as working forever: the compaction summary is not a
+request.
+
 ## New in alpha.104
 
 **Browser screenshots no longer hang.** A tab that is not on screen (another tab
