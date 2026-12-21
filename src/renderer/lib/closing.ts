@@ -16,6 +16,7 @@
 import { useWorkspace } from "~/state/workspace"
 import { askChoice } from "~/state/prompt"
 import { saveTab, saveTabs } from "~/state/savers"
+import { releasePages, restorePages } from "~/lib/browserPages"
 
 function nomDe(tabId: string): string {
   const tab = useWorkspace.getState().tabs.find((t) => t.id === tabId)
@@ -84,10 +85,13 @@ async function demanderAvantDeFermer(combien: number): Promise<void> {
       confirmLabel: combien === 1 ? "Save" : "Save All",
       alternativeLabel: "Don't Save",
     })
-    if (choix === null) return
+    // Fermeture annulée : le principal avait déjà fait partir les pages du
+    // navigateur (BROWSER_RELEASE_URL), elles reviennent.
+    if (choix === null) return restorePages()
     if (choix === "confirm") {
       const echecs = await saveAll()
       if (echecs.length > 0) {
+        restorePages()
         useWorkspace.getState().activateTab(echecs[0])
         return
       }
@@ -119,6 +123,10 @@ export function tabsToClose(
  * fermé.
  */
 export async function requestCloseTabs(tabIds: string[]): Promise<boolean> {
+  // Les pages Browser partent avant que quoi que ce soit ne change : fermer un
+  // projet retire ses onglets juste après cet appel, sans attendre les
+  // fermetures que closeTab aurait différées pour elles.
+  await releasePages(tabIds)
   const store = useWorkspace.getState()
   const modifies = tabIds.filter((id) => id in store.drafts)
   if (modifies.length === 1) {

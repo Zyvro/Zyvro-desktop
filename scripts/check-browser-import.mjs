@@ -217,6 +217,24 @@ check("la <webview> porte partition={BROWSER_PARTITION}", /<webview[\s\S]*?parti
 check("le principal ne réécrit pas params.partition", !/params\.partition\s*=[^=]/.test(main))
 check("le principal refuse une autre partition", /params\.partition !== BROWSER_PARTITION[\s\S]{0,200}preventDefault\(\)/.test(main))
 
+// 9. Le départ des pages (22/12/2026). Chromium ne joue ni `beforeunload` ni
+//    `pagehide` quand une vue est détruite ; Discord n'écrit son jeton qu'à ce
+//    moment-là et redemandait de se connecter après chaque fermeture d'onglet.
+//    Toute disparition d'une page passe donc d'abord par BROWSER_RELEASE_URL.
+const browserMain = readFileSync(path.join(ROOT, "src/main/browser.ts"), "utf8")
+const store = readFileSync(path.join(ROOT, "src/renderer/state/workspace.ts"), "utf8")
+const closingSrc = readFileSync(path.join(ROOT, "src/renderer/lib/closing.ts"), "utf8")
+const projectSrc = readFileSync(path.join(ROOT, "src/renderer/lib/project.ts"), "utf8")
+check("l'onglet Browser s'inscrit pour partir avant d'être retiré", /trackPage\(tabId, node\)/.test(tab) && /untrackPage\(tabId, node\)/.test(tab))
+check("l'onglet garde son adresse quand sa page part", /=== BROWSER_RELEASE_URL\) return/.test(tab))
+check("closeTab attend le départ de la page", /closeTab: \(id\) => \{[\s\S]{0,400}releasePage\(id\)/.test(store))
+check("fermer plusieurs onglets les fait partir d'abord", /requestCloseTabs[\s\S]{0,300}await releasePages\(tabIds\)/.test(closingSrc))
+check("changer de projet fait partir les pages", (projectSrc.match(/await releasePages\(\)/g) ?? []).length >= 3)
+check("fermer la fenêtre fait partir ses pages", /win\.on\("close", \(event\)[\s\S]{0,300}releasePages\(win\.id\)/.test(main))
+check("quitter fait partir toutes les pages", /before-quit[\s\S]{0,300}releasePages\(\)/.test(browserMain))
+check("une vue sans tête part avant d'être détruite", /closeHeadless[\s\S]{0,800}releasePage\(win\.webContents\)/.test(browserMain))
+check("beforeunload ne retient pas une page", /will-prevent-unload", \(event\) => event\.preventDefault\(\)/.test(browserMain))
+
 if (failures) {
   console.error(`\n${failures} échec(s)`)
   process.exit(1)

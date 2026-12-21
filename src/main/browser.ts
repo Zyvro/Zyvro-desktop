@@ -34,7 +34,7 @@ import { markCaptureWindow } from "./windows"
 // dans shots.ts, avec le serveur qui les sert déjà.
 
 export { BROWSER_PARTITION } from "../shared/browserImport"
-import { BROWSER_PARTITION } from "../shared/browserImport"
+import { BROWSER_PARTITION, BROWSER_RELEASE_URL } from "../shared/browserImport"
 
 export const TOOL_BROWSER_OPEN = "zyvro_browser_open"
 export const TOOL_BROWSER_READ = "zyvro_browser_read"
@@ -232,9 +232,53 @@ export function registerGuest(contents: WebContents, windowId: number, view = ""
     Menu.buildFromTemplate(contextTemplate(guest, params)).popup(window ? { window } : {})
   })
 
+  // Une page qui veut retenir son départ (`beforeunload` avec une valeur) le
+  // bloquerait en silence : les boîtes de dialogue sont coupées, personne ne
+  // peut répondre « Quitter la page ». On passe outre, comme `confirm` rend
+  // « non » — sinon ni un agent ni releasePage ne pourraient la quitter.
+  contents.on("will-prevent-unload", (event) => event.preventDefault())
+
   contents.on("destroyed", () => guests.delete(guest.id))
 
   return guest
+}
+
+// ---- le départ des pages ------------------------------------------------
+//
+// Voir BROWSER_RELEASE_URL : détruire une vue ne laisse pas la page écrire ce
+// qu'elle garde pour la fin (le jeton de Discord). On la fait donc partir avant.
+
+function pageIsLive(contents: Electron.WebContents): boolean {
+  if (contents.isDestroyed()) return false
+  const url = contents.getURL()
+  return url !== "" && !url.startsWith("about:blank")
+}
+
+/** Fait partir la page (ses `beforeunload`/`pagehide` tournent), sans attendre plus de `ms`. */
+export function releasePage(contents: Electron.WebContents, ms = 1500): Promise<void> {
+  if (!pageIsLive(contents)) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    contents
+      .loadURL(BROWSER_RELEASE_URL)
+      .catch(() => undefined)
+      .finally(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+  })
+}
+
+/** Les pages encore vivantes d'une fenêtre de Studio (toutes sans `windowId`). */
+export function livePages(windowId?: number): Electron.WebContents[] {
+  return openViews()
+    .filter((g) => windowId === undefined || g.windowId === windowId)
+    .map((g) => g.contents)
+    .filter(pageIsLive)
+}
+
+export async function releasePages(windowId?: number): Promise<void> {
+  await Promise.all(livePages(windowId).map((c) => releasePage(c)))
 }
 
 // ---- les vues sans tête -------------------------------------------------
@@ -338,8 +382,17 @@ export function closeHeadless(view: string): boolean {
   if (!guest) return false
   const win = headlessWindows.get(guest.id)
   headlessWindows.delete(guest.id)
-  if (win && !win.isDestroyed()) win.destroy()
   guests.delete(guest.id)
+  // La vue disparaît des listes tout de suite ; la fenêtre cachée attend que
+  // sa page soit partie (releasePage), sinon elle emporte ce que la page
+  // n'écrit qu'en partant.
+  if (win && !win.isDestroyed()) {
+    if (pageIsLive(win.webContents)) {
+      void releasePage(win.webContents).finally(() => {
+        if (!win.isDestroyed()) win.destroy()
+      })
+    } else win.destroy()
+  }
   headlessChanged(guest.windowId)
   return true
 }
@@ -350,7 +403,27 @@ export function closeAllHeadless(): void {
 
 // À la sortie de l'application : une fenêtre cachée est encore une fenêtre, et
 // l'app ne se terminerait pas proprement avec elles ouvertes.
-app?.on?.("before-quit", closeAllHeadless)
+//
+// Mais d'abord, toutes les pages partent (BROWSER_RELEASE_URL) : quitter
+// détruit les vues sans jouer leur départ. On retient donc la sortie le temps
+// que ce soit fait — au plus releasePage, 1,5 s — puis on la relance.
+let pagesReleasedForQuit = false
+let quitHeld = false
+/** Vrai pendant que la sortie attend le départ des pages : les autres `before-quit` n'ont rien à faire encore. */
+export const quitHeldForPages = (): boolean => quitHeld
+app?.on?.("before-quit", (event) => {
+  if (!pagesReleasedForQuit && livePages().length > 0) {
+    event.preventDefault()
+    pagesReleasedForQuit = true
+    quitHeld = true
+    void releasePages().finally(() => {
+      quitHeld = false
+      app.quit()
+    })
+    return
+  }
+  closeAllHeadless()
+})
 
 // contextTemplate : ce que le clic droit propose, et rien de plus.
 //

@@ -5,6 +5,7 @@ import { queryClient } from "./queryClient"
 import { useWorkspace } from "~/state/workspace"
 import { engineAttached, engineStarted } from "~/state/engine"
 import { requestCloseTabs } from "./closing"
+import { releasePages } from "./browserPages"
 
 // Changer de projet ne ferme plus les onglets des autres : chacun garde les
 // siens (voir `switchProject`). Fermer un projet, si, demande encore pour les
@@ -122,6 +123,7 @@ export async function openProject(dir: string | null): Promise<OpenResult | null
     }
     store.setOpening(true)
     const result = await window.zyvro.project.open(target)
+    await releasePages()
     adoptAdded(result)
     queryClient.setQueryData(projectKey, result)
     // The previous project's workflows and file listings must not survive into
@@ -147,6 +149,10 @@ export async function switchProject(dir: string): Promise<OpenResult | null> {
   try {
     const result = await window.zyvro.project.switch(dir)
     if (!result) return null
+    // Les onglets du projet qu'on quitte vont être démontés : leurs pages
+    // Browser partent d'abord (lib/browserPages). Elles se rouvriront depuis
+    // leur adresse au retour, comme elles le faisaient déjà.
+    await releasePages()
     adoptSwitched(result)
     queryClient.setQueryData(projectKey, result)
     forgetProjectQueries()
@@ -166,6 +172,7 @@ export async function newZyvro(): Promise<void> {
   if (!store.project) return
   try {
     const { root, daemon } = await window.zyvro.project.home()
+    await releasePages()
     store.goHome()
     if (daemon) {
       engineStarted()

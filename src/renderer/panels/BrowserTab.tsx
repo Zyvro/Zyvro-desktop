@@ -3,7 +3,8 @@ import { ArrowLeft, ArrowRight, Code2, RotateCw } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { useWorkspace } from "~/state/workspace"
 import { Splitter } from "~/panels/Splitter"
-import { BROWSER_PARTITION } from "../../shared/browserImport"
+import { BROWSER_PARTITION, BROWSER_RELEASE_URL } from "../../shared/browserImport"
+import { trackPage, untrackPage } from "~/lib/browserPages"
 
 // Le navigateur de test : un onglet de l'IDE, et la page que l'agent pilote.
 //
@@ -66,6 +67,8 @@ export function BrowserTab({ tabId, url }: { tabId: string; url: string }) {
       return
     }
     setView(node)
+    // Pour que fermer l'onglet fasse d'abord partir la page (lib/browserPages).
+    trackPage(tabId, node)
 
     // `dom-ready` est le premier moment où le contenu existe : demandé avant,
     // `getWebContentsId` lève, et le processus principal n'aurait jamais de
@@ -85,6 +88,9 @@ export function BrowserTab({ tabId, url }: { tabId: string; url: string }) {
     }
     const stopped = () => {
       setLoading(false)
+      // La page qui part avant la fermeture : ce n'est pas une adresse que la
+      // personne a ouverte, l'onglet garde celle d'avant.
+      if (node.getURL() === BROWSER_RELEASE_URL) return
       const here = node.getURL() === BLANK ? "" : node.getURL()
       setTyped(here)
       // Le titre de la page devient celui de l'onglet et de la ligne dans la
@@ -120,6 +126,7 @@ export function BrowserTab({ tabId, url }: { tabId: string; url: string }) {
     node.addEventListener("page-favicon-updated", icon)
     node.addEventListener("did-stop-loading", stopped)
     teardown.current = () => {
+      untrackPage(tabId, node)
       offAsk()
       offGone()
       node.removeEventListener("dom-ready", attached)

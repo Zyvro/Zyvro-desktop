@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, Menu, nativeImage, screen, session, shell }
 import path from "node:path"
 import { askHost, browserHost, registerIpc, disposeWorkspace, setStudioOpener, workspaceFor } from "./ipc"
 import { startShotsServer } from "./shots"
-import { BROWSER_PARTITION, noteRequest } from "./browser"
+import { BROWSER_PARTITION, livePages, noteRequest, quitHeldForPages, releasePages } from "./browser"
 import { moveTabSignIns } from "./browserImport"
 import { loadRecents, loadSession, recentFiles } from "./recents"
 import { bundledBinary } from "./daemon"
@@ -181,6 +181,22 @@ function createWindow(): BrowserWindow {
   win.on("unmaximize", remember)
   win.on("enter-full-screen", remember)
   win.on("leave-full-screen", remember)
+  // Fermer la fenêtre détruit ses onglets Browser et ses vues sans tête sans
+  // que leurs pages partent (BROWSER_RELEASE_URL) : on retient la fermeture le
+  // temps de les faire partir, puis on la relance. Si le rendu l'annule ensuite
+  // (fichiers non enregistrés), il remet ses pages en place, et la fermeture
+  // suivante les refera partir. Pas deux fois de suite pour autant : une page
+  // qui n'a pas fini de partir dans le délai ne doit pas retenir la fenêtre en
+  // boucle.
+  let releasedAt = 0
+  win.on("close", (event) => {
+    if (Date.now() - releasedAt < 5000 || livePages(win.id).length === 0) return
+    event.preventDefault()
+    releasedAt = Date.now()
+    void releasePages(win.id).finally(() => {
+      if (!win.isDestroyed()) win.close()
+    })
+  })
   win.on("close", () => {
     // À la fermeture, tout de suite : le délai ne laisserait pas le temps d'écrire.
     if (writing) clearTimeout(writing)
@@ -847,6 +863,9 @@ if (!app.requestSingleInstanceLock()) {
   // Every daemon and shell is a child process of this one. Quitting without
   // reaping them would leave them running after the dock icon disappears.
   app.on("before-quit", () => {
+    // La sortie attend d'abord le départ des pages du navigateur (browser.ts) ;
+    // elle sera relancée, et c'est alors qu'on range.
+    if (quitHeldForPages()) return
     for (const win of studioWindows()) void disposeWorkspace(win)
   })
 }

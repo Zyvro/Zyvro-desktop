@@ -47,6 +47,14 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.110
+
+**Sites stay signed in after you close their tab.** Some sites, Discord among
+them, only save your sign-in when the page is left. Closing a Browser tab,
+switching or closing a project, closing the window or quitting Studio destroyed
+the page without letting it do that, so Discord asked you to sign in again
+every time. Each page now leaves properly before it goes away.
+
 ## New in alpha.109
 
 **Import passwords from a CSV export, on macOS and Windows.** Settings ›

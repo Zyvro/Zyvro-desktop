@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { OpenResult } from "../../preload"
 import { retarget } from "../../shared/treedrop"
+import { releasePage } from "../lib/browserPages"
 
 // The workspace is the window's whole model: which project is open, what is in
 // the editor tabs, and which panels are showing. It lives in a store rather
@@ -659,7 +660,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       ),
     })),
 
-  closeTab: (id) =>
+  closeTab: (id) => {
+    // Un onglet Browser fait d'abord partir sa page (lib/browserPages) : la
+    // retirer d'un coup emporterait ce qu'elle n'écrit qu'en partant — la
+    // connexion à Discord. Les autres onglets ferment tout de suite.
+    const leaving = releasePage(id)
+    if (leaving) {
+      void leaving.then(() => get().closeTab(id))
+      return
+    }
     set((s) => {
       const index = s.tabs.findIndex((t) => t.id === id)
       if (index < 0) return s
@@ -682,7 +691,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           : { tabs: [WELCOME], activeTabId: WELCOME.id, drafts, closedFiles }
       }
       return { tabs, drafts, closedFiles, activeTabId: s.activeTabId === id ? nextActive(tabs, index) : s.activeTabId }
-    }),
+    })
+  },
 
   pinTab: (id) =>
     set((s) => ({
