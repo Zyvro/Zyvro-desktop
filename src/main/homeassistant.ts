@@ -497,6 +497,7 @@ export class HomeAssistantLink {
       return
     }
     let lastError = "Home Assistant cannot be reached."
+    let lastStarting = false
     for (const base of order) {
       if (attempt !== this.attempt) return
       try {
@@ -504,7 +505,11 @@ export class HomeAssistantLink {
         this.failures = 0
         return
       } catch (err) {
-        lastError = (err as Error).message
+        // « Pas encore chargé » dit plus que l'adresse de secours injoignable
+        // qui suivrait : on le garde pour le message.
+        const starting = (err as { starting?: boolean }).starting === true
+        if (starting || !lastStarting) lastError = (err as Error).message
+        if (starting) lastStarting = true
         if ((err as { fatal?: boolean }).fatal) {
           if (attempt === this.attempt) this.fail(lastError, false)
           return
@@ -566,14 +571,23 @@ export class HomeAssistantLink {
         if (msg.id === this.subscription && msg.type === "result") {
           if (!msg.success) {
             const code = msg.error?.code
-            const why =
-              code === "unknown_command"
-                ? "The Zyvro Studio integration is not installed in Home Assistant (or not added in Settings › Devices & services)."
-                : code === "unauthorized"
-                  ? "This Home Assistant user is not an administrator."
-                  : String(msg.error?.message ?? "Home Assistant refused the connection.")
+            // `unknown_command` n'est PAS définitif : Home Assistant ouvre son
+            // websocket avant d'avoir chargé les intégrations personnalisées.
+            // Un Studio qui se reconnecte pendant un redémarrage de HA reçoit
+            // donc « commande inconnue » pendant quelques secondes. Le tenir
+            // pour une intégration absente arrêtait les essais pour de bon :
+            // le 23/12/2026, HA a redémarré la nuit, et Studio est resté
+            // déconnecté jusqu'à ce que la personne le voie. On réessaie, avec
+            // le délai habituel ; si l'intégration manque vraiment, le message
+            // le dit et les essais continuent sans rien coûter.
+            const starting = code === "unknown_command"
+            const why = starting
+              ? "Home Assistant does not know Zyvro yet — it may still be starting, or the Zyvro Studio integration is not installed (Settings › Devices & services). Retrying…"
+              : code === "unauthorized"
+                ? "This Home Assistant user is not an administrator."
+                : String(msg.error?.message ?? "Home Assistant refused the connection.")
             this.socket = null
-            return done(Object.assign(new Error(why), { fatal: true }))
+            return done(Object.assign(new Error(why), { fatal: !starting, starting }))
           }
           done(null)
           this.connected(socket, base)

@@ -47,6 +47,14 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.111
+
+**Home Assistant reconnects after it restarts.** When Home Assistant restarts,
+its connection opens a few seconds before the Zyvro integration is loaded.
+Studio took that moment for "the integration is not installed" and stopped
+trying, so it stayed disconnected until you noticed. It now keeps retrying, and
+connects as soon as the integration is there.
+
 ## New in alpha.110
 
 **Sites stay signed in after you close their tab.** Some sites, Discord among
