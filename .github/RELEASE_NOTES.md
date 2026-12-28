@@ -47,6 +47,13 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.112
+
+**Your files show up without Internet.** Opened offline, Studio showed an empty
+file explorer (and no git status or agent shells) until the Wi-Fi came back,
+when everything appeared at once. Studio was waiting for a network it does not
+need: reading your project is local. It now works the same online or offline.
+
 ## New in alpha.111
 
 **Home Assistant reconnects after it restarts.** When Home Assistant restarts,
