@@ -636,6 +636,9 @@ const api = {
     connect: (): Promise<HaStatus> => invoke("homeassistant:connect"),
     disconnect: (): Promise<HaStatus> => invoke("homeassistant:disconnect"),
     logout: (): Promise<HaStatus> => invoke("homeassistant:logout"),
+    /** Le dossier où l'assistant peut créer des projets : choisi par la fenêtre du système. */
+    chooseProjectsFolder: (): Promise<HaStatus> => invoke("homeassistant:choose-projects-folder"),
+    clearProjectsFolder: (): Promise<HaStatus> => invoke("homeassistant:clear-projects-folder"),
     onChanged: (cb: (status: HaStatus) => void): Unsubscribe => on("homeassistant:changed", cb),
     /** Home Assistant demande d'ouvrir un projet ou un agent dans cette fenêtre. */
     onOpen: (cb: (request: HaOpenRequest) => void): Unsubscribe => on("homeassistant:open", cb),

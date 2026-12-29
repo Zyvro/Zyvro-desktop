@@ -359,6 +359,11 @@ export type HaStatus = {
   haVersion: string | null
   urls: string[]
   autoConnect: boolean
+  /**
+   * Le dossier où l'assistant peut créer des projets (commande
+   * `create_project`), choisi sur le Mac. null : il ne peut pas en créer.
+   */
+  newProjectsFolder: string | null
   /** Comment on s'authentifie : null tant qu'on ne s'est pas connecté. */
   credential: "oauth" | "token" | null
   /** Ce qui est envoyé en ce moment : combien de sessions. */
@@ -395,6 +400,7 @@ export type HaCommand =
   | { command: "read"; cmd_id: string; args: { session_id: string; turns: number } }
   | { command: "projects"; cmd_id: string; args: Record<string, never> }
   | { command: "open_project"; cmd_id: string; args: { project: string } }
+  | { command: "create_project"; cmd_id: string; args: { name: string; git: boolean } }
   | { command: "history"; cmd_id: string; args: { project: string } }
   | { command: "start_session"; cmd_id: string; args: { project: string; harness: AgentKind | null; model: string | null; prompt: string; name: string } }
   | { command: "resume_session"; cmd_id: string; args: { session_id: string } }
@@ -609,6 +615,16 @@ export function parseCommand(event: unknown): HaCommand | null {
       return { command: "projects", cmd_id, args: {} }
     case "open_project":
       return project ? { command: "open_project", cmd_id, args: { project } } : null
+    case "create_project": {
+      // Le nom part brut : c'est au moment de créer qu'il est nettoyé
+      // (`projectFolderName`), pour qu'un nom qui ne donne rien reçoive une
+      // phrase qui le dit, et pas « Studio did not understand that command ».
+      // `git` d'un mauvais type refuse tout, comme pour le navigateur : « false »
+      // en texte ne doit pas devenir un dépôt créé quand même.
+      if (typeof args.name !== "string") return null
+      if (args.git !== undefined && args.git !== null && typeof args.git !== "boolean") return null
+      return { command: "create_project", cmd_id, args: { name: args.name.slice(0, 500), git: args.git !== false } }
+    }
     case "history":
       return project ? { command: "history", cmd_id, args: { project } } : null
     case "start_session": {
@@ -637,6 +653,52 @@ export function parseCommand(event: unknown): HaCommand | null {
     default:
       return null
   }
+}
+
+// ---- un nouveau projet -----------------------------------------------------------------------
+
+export const PROJECT_NAME_MAX = 80
+// 255 octets par nom sur APFS comme sur ext4 : 80 caractères de quatre octets
+// les dépasseraient.
+const PROJECT_NAME_MAX_BYTES = 240
+// Les noms que Windows réserve aux périphériques, avec ou sans extension.
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i
+
+/**
+ * Le nom de dossier que donne ce que l'assistant a demandé, ou null quand il
+ * n'en reste rien d'utilisable.
+ *
+ * Le nom vient d'une phrase passée par un modèle : il ne doit désigner qu'UN
+ * dossier, directement dans celui que la personne a choisi. Les séparateurs
+ * deviennent des espaces, les « .. » disparaissent, un point en tête aussi (ni
+ * dossier caché, ni `.git`, ni `.ssh`). Les caractères que Windows refuse sont
+ * retirés partout, pour que le même nom donne le même dossier sur les deux
+ * systèmes ; les marques qui inversent le sens d'écriture aussi, elles font
+ * lire un autre nom que celui du disque. Espaces et accents restent.
+ */
+export function projectFolderName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null
+  const tidy = (value: string): string => value.replace(/^[.\s]+|[.\s]+$/g, "")
+  const cleaned = tidy(
+    raw
+      .normalize("NFC")
+      .replace(/[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
+      .replace(/[\u0000-\u001f\u007f-\u009f\/\\<>:"|?*]/g, " ")
+      .replace(/\.{2,}/g, " ")
+      .replace(/\s+/g, " ")
+  )
+  // Coupé par caractères entiers : la moitié d'un emoji n'est pas un nom.
+  let name = ""
+  let chars = 0
+  let bytes = 0
+  for (const char of cleaned) {
+    const code = char.codePointAt(0) as number
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    if (++chars > PROJECT_NAME_MAX || bytes > PROJECT_NAME_MAX_BYTES) break
+    name += char
+  }
+  name = tidy(name)
+  return name && !WINDOWS_DEVICE.test(name) ? name : null
 }
 
 export type KnownProject = { path: string; name: string }

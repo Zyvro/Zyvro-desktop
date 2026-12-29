@@ -653,6 +653,20 @@ export function registerIpc(onRecents?: () => void): void {
   ipcMain.handle("homeassistant:connect", () => ha.connect())
   ipcMain.handle("homeassistant:disconnect", () => ha.disconnect())
   ipcMain.handle("homeassistant:logout", () => ha.logout())
+  ipcMain.handle("homeassistant:choose-projects-folder", async (event) => {
+    await ha.load()
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    const options: Electron.OpenDialogOptions = {
+      title: "Folder for new projects",
+      defaultPath: ha.status().newProjectsFolder ?? app.getPath("home"),
+      properties: ["openDirectory", "createDirectory"],
+      buttonLabel: "Use this folder",
+    }
+    const chosen = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options)
+    if (chosen.canceled || !chosen.filePaths[0]) return ha.status()
+    return ha.setNewProjectsFolder(chosen.filePaths[0])
+  })
+  ipcMain.handle("homeassistant:clear-projects-folder", () => ha.setNewProjectsFolder(null))
 
   // ---------- l'icône d'un projet ----------
   //

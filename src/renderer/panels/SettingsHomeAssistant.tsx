@@ -188,6 +188,38 @@ export function SettingsHomeAssistant(): JSX.Element | null {
         />
       </Ligne>
 
+      <h2 className="mt-8 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">New projects</h2>
+      <Ligne
+        titre="Folder for new projects"
+        aide={
+          <>
+            The Home Assistant assistant can create new projects only inside this folder. Off while no folder is chosen.
+            <span className="mt-1 block break-all text-foreground">{status.newProjectsFolder ?? "No folder chosen"}</span>
+          </>
+        }
+      >
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className={bouton}
+            disabled={busy !== ""}
+            onClick={() => void act("folder", () => window.zyvro.homeAssistant.chooseProjectsFolder())}
+          >
+            Choose folder…
+          </button>
+          {status.newProjectsFolder && (
+            <button
+              type="button"
+              className={bouton}
+              disabled={busy !== ""}
+              onClick={() => void act("folder", () => window.zyvro.homeAssistant.clearProjectsFolder())}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </Ligne>
+
       <h2 className="mt-8 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">What Home Assistant gets</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-[12px] leading-relaxed text-muted-foreground">
         <li>One sensor per open agent tab (working, waiting for you, idle) with its last messages, and events when a turn ends or an agent waits.</li>

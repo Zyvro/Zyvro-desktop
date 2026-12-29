@@ -27,6 +27,7 @@ import {
   type HaOpenRequest,
   matchProject,
 } from "../shared/homeassistant"
+import { createProjectFolder, usableFolder } from "./newProject"
 import { readTranscript, transcriptFile, transcriptTail } from "./agentShells"
 
 // Le lien entre Studio et Home Assistant (voir shared/homeassistant pour le
@@ -86,13 +87,15 @@ type Stored = {
   urls: string[]
   autoConnect: boolean
   studioId: string
+  /** Où `create_project` a le droit de créer ; null : nulle part (le défaut). */
+  newProjectsFolder: string | null
   credential:
     | { kind: "oauth"; refresh: string; encrypted: boolean }
     | { kind: "token"; token: string; encrypted: boolean }
     | null
 }
 
-const DEFAULTS: Stored = { urls: [], autoConnect: false, studioId: "", credential: null }
+const DEFAULTS: Stored = { urls: [], autoConnect: false, studioId: "", newProjectsFolder: null, credential: null }
 
 const CONNECT_TIMEOUT_MS = 8000
 const TICK_MS = 2000
@@ -131,6 +134,9 @@ function sanitizeStored(raw: unknown): Stored {
     urls: [...new Set(urls)].slice(0, 4),
     autoConnect: r.autoConnect === true,
     studioId: typeof r.studioId === "string" && /^[\w-]{8,80}$/.test(r.studioId) ? r.studioId : randomUUID(),
+    // Un chemin relatif se résoudrait contre le dossier d'où Studio a été
+    // lancé : il ne désigne rien que la personne ait choisi.
+    newProjectsFolder: typeof r.newProjectsFolder === "string" && path.isAbsolute(r.newProjectsFolder) ? r.newProjectsFolder : null,
     credential,
   }
 }
@@ -214,6 +220,7 @@ export class HomeAssistantLink {
       haVersion: this.haVersion,
       urls: this.stored.urls,
       autoConnect: this.stored.autoConnect,
+      newProjectsFolder: this.stored.newProjectsFolder,
       credential: this.stored.credential?.kind ?? null,
       sessions: this.sentCount,
     }
@@ -226,6 +233,19 @@ export class HomeAssistantLink {
       this.stored.urls = [...new Set(urls)].slice(0, 4)
     }
     if (typeof patch.autoConnect === "boolean") this.stored.autoConnect = patch.autoConnect
+    await this.save()
+    this.changed()
+    return this.status()
+  }
+
+  /**
+   * Le dossier des nouveaux projets. Hors de `configure` exprès : le chemin ne
+   * vient que de la fenêtre de choix du système (ipc.ts), jamais d'un texte
+   * envoyé par le rendu — c'est lui qui borne ce que l'assistant peut créer.
+   */
+  async setNewProjectsFolder(folder: string | null): Promise<HaStatus> {
+    await this.load()
+    this.stored.newProjectsFolder = folder
     await this.save()
     this.changed()
     return this.status()
@@ -775,6 +795,9 @@ export class HomeAssistantLink {
         const open = this.host.projects()
         const openPaths = new Set(open.map((p) => p.path))
         return {
+          // Un dossier disparu vaut « pas de dossier » : l'assistant s'en sert
+          // pour savoir s'il peut créer.
+          new_projects_folder: await usableFolder(this.stored.newProjectsFolder),
           open,
           recent: this.host
             .recent()
@@ -787,6 +810,24 @@ export class HomeAssistantLink {
         const project = this.project(command.args.project)
         await this.host.open({ what: "project", project })
         return { opened: project }
+      }
+      case "create_project": {
+        const { path: project, name, git } = await createProjectFolder({
+          folder: this.stored.newProjectsFolder,
+          name: command.args.name,
+          git: command.args.git,
+          known: this.knownProjects().map((p) => p.path),
+        })
+        // Le même chemin qu'`open_project` : c'est l'ouverture par la fenêtre
+        // qui range le dossier dans les récents, et `start_session` peut alors
+        // le nommer. Si elle échoue, le dossier reste : on le dit, sinon un
+        // second essai répondrait « existe déjà » sans qu'on sache pourquoi.
+        try {
+          await this.host.open({ what: "project", project })
+        } catch (err) {
+          throw new Error(`Created ${project}, but Studio could not open it: ${(err as Error).message} Ask the user to open that folder in Zyvro Studio.`)
+        }
+        return { created: project, name, git, opened: true }
       }
       case "history": {
         const project = this.project(command.args.project)
