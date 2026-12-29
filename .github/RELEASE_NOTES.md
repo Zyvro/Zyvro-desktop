@@ -47,6 +47,18 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.113
+
+**Files from Home Assistant reach the agent.** An instruction sent from Home
+Assistant can now carry files (up to 10, 20 MB each). Studio saves them in the
+session's project under `.zyvro/attachments/` (ignored by git) and gives the
+agent their paths.
+
+**Home Assistant can create projects, in a folder you choose.** Settings ›
+Home Assistant › New projects: pick a folder, and the assistant can create a new
+project inside it (git init included), open it and start an agent on it.
+Nothing outside that folder; off until you choose one.
+
 ## New in alpha.112
 
 **Your files show up without Internet.** Opened offline, Studio showed an empty
