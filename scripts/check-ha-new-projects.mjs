@@ -72,7 +72,9 @@ eq("sans nom : commande refusée", [cmd({}), cmd({ name: 3 })], [null, null])
 eq("un chemin passé en plus est ignoré", cmd({ name: "x", path: "/etc" })?.args, { name: "x", git: true })
 
 // ---- la création ----
-const tmp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "zyvro-new-")))
+// `.native` : sous Windows, le dossier temporaire a un nom court 8.3
+// (RUNNER~1) que seul le realpath du système déplie, comme le fait le code.
+const tmp = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "zyvro-new-")))
 const root = path.join(tmp, "projects")
 const outside = path.join(tmp, "outside")
 mkdirSync(root)
