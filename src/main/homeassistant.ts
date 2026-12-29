@@ -26,7 +26,9 @@ import {
   type HaStatus,
   type HaOpenRequest,
   matchProject,
+  promptWithAttachments,
 } from "../shared/homeassistant"
+import { saveAttachments } from "./haAttachments"
 import { readTranscript, transcriptFile, transcriptTail } from "./agentShells"
 
 // Le lien entre Studio et Home Assistant (voir shared/homeassistant pour le
@@ -807,12 +809,17 @@ export class HomeAssistantLink {
       }
       case "start_session": {
         const project = this.project(command.args.project)
+        const { files, ...rest } = command.args
+        // Les fichiers d'abord : la première consigne parle d'eux.
+        const saved = await saveAttachments(project, files)
+        const prompt = promptWithAttachments(rest.prompt, saved)
         const before = new Set((await this.host.agents()).map((a) => a.record.id))
-        await this.host.open({ what: "session", ...command.args, project })
+        await this.host.open({ what: "session", ...rest, prompt, project })
         const started = await this.appeared((a) => a.project === project && !before.has(a.record.id))
+        const attached = saved.length ? { attachments: saved } : {}
         return started
-          ? { session_id: started.record.id, name: recordTitle(started.record), harness: started.record.kind, project }
-          : { started: true, project, note: "Studio opened the agent; it will appear in the session list in a moment." }
+          ? { session_id: started.record.id, name: recordTitle(started.record), harness: started.record.kind, project, ...attached }
+          : { started: true, project, ...attached, note: "Studio opened the agent; it will appear in the session list in a moment." }
       }
       case "resume_session": {
         const id = command.args.session_id
@@ -876,11 +883,12 @@ export class HomeAssistantLink {
         // qu'on taperait choisirait une option à la place de la personne.
         throw new Error("The agent is waiting for an answer on the Mac (a permission or a question). Answer it there first.")
       }
-      agent.write(bracketedPaste(command.args.text))
+      const saved = await saveAttachments(agent.project, command.args.files)
+      agent.write(bracketedPaste(promptWithAttachments(command.args.text, saved)))
       // Entrée un instant après le collage : l'interface du harnais range
       // d'abord le texte collé, puis prend la touche (Terminals.pasteWhenReady).
       setTimeout(() => agent.write("\r"), 400).unref?.()
-      reply(true, { result: { sent: true, state_before: state } })
+      reply(true, { result: { sent: true, state_before: state, ...(saved.length ? { attachments: saved } : {}) } })
       this.poke()
     } catch (err) {
       reply(false, { error: (err as Error).message })

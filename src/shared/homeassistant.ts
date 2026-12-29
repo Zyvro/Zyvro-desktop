@@ -389,14 +389,113 @@ export function cleanPrompt(raw: unknown): string {
     .slice(0, MAX_PROMPT)
 }
 
+// ---- les fichiers joints ---------------------------------------------------------------
+//
+// Ajouté le 29/12/2026 : la personne voulait qu'un fichier donné à l'assistant
+// de Home Assistant (une photo, un PDF, un log) arrive à l'agent qu'elle vise.
+// Rien ne le faisait : `prompt` ne portait que du texte. Home Assistant envoie
+// maintenant les octets (base64) avec la consigne ; Studio les range dans le
+// projet de la session, sous `.zyvro/attachments/<horodatage>/`, et ajoute
+// leurs chemins à la consigne. L'agent les lit avec ses propres outils, comme
+// n'importe quel fichier du projet : aucun harnais n'a d'entrée « pièce jointe »
+// dans son terminal, un chemin est la seule chose qu'ils comprennent tous.
+//
+// Bornes : 10 fichiers, 20 Mo chacun, 40 Mo en tout. Un fichier de plus refuse
+// la commande entière, plutôt que d'envoyer une consigne qui parle d'un fichier
+// absent.
+export const MAX_ATTACHMENTS = 10
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+export const MAX_ATTACHMENTS_BYTES = 40 * 1024 * 1024
+export const ATTACHMENTS_DIR = ".zyvro/attachments"
+
+export type HaAttachment = { name: string; mime: string; data: string }
+
+/**
+ * Un nom de fichier sûr : un seul segment, sans séparateur, sans `..`, sans
+ * point de tête (pas de fichier caché ni de `.git`), sans caractère de
+ * contrôle. Vide si rien n'en reste.
+ */
+export function attachmentName(raw: unknown): string {
+  if (typeof raw !== "string") return ""
+  const base = raw.replace(/\\/g, "/").split("/").pop() ?? ""
+  const clean = base
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, "")
+    .replace(/[<>:"|?*]/g, "_")
+    .replace(/^[.\s]+/, "")
+    .trim()
+  if (!clean || clean === "." || clean === "..") return ""
+  if (clean.length <= 120) return clean
+  const dot = clean.lastIndexOf(".")
+  const ext = dot > 0 && clean.length - dot <= 12 ? clean.slice(dot) : ""
+  return clean.slice(0, 120 - ext.length) + ext
+}
+
+/** La taille décodée d'un base64, sans le décoder. */
+export function base64Bytes(data: string): number {
+  const pad = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0
+  return Math.floor((data.length * 3) / 4) - pad
+}
+
+/**
+ * Les fichiers d'une commande, relus : null si l'un d'eux est invalide ou si
+ * les bornes sont dépassées (la commande est alors refusée), [] s'il n'y en a pas.
+ */
+export function parseAttachments(raw: unknown): HaAttachment[] | null {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw) || raw.length > MAX_ATTACHMENTS) return null
+  const out: HaAttachment[] = []
+  let total = 0
+  const taken = new Set<string>()
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return null
+    const f = item as Record<string, unknown>
+    let name = attachmentName(f.name)
+    const data = typeof f.data === "string" ? f.data.replace(/\s+/g, "") : ""
+    if (!name || !data || !/^[A-Za-z0-9+/]*={0,2}$/.test(data) || data.length % 4 !== 0) return null
+    const bytes = base64Bytes(data)
+    if (bytes <= 0 || bytes > MAX_ATTACHMENT_BYTES) return null
+    total += bytes
+    if (total > MAX_ATTACHMENTS_BYTES) return null
+    // Deux fichiers du même nom (deux « image.jpg » d'un téléphone) : le
+    // second ne doit pas écraser le premier.
+    for (let n = 2; taken.has(name.toLowerCase()); n++) {
+      const dot = name.lastIndexOf(".")
+      name = dot > 0 ? `${name.slice(0, dot).replace(/ \(\d+\)$/, "")} (${n})${name.slice(dot)}` : `${name.replace(/ \(\d+\)$/, "")} (${n})`
+    }
+    taken.add(name.toLowerCase())
+    const mime = typeof f.mime === "string" && /^[\w.+-]+\/[\w.+-]+$/.test(f.mime) ? f.mime : "application/octet-stream"
+    out.push({ name, mime, data })
+  }
+  return out
+}
+
+/** Le dossier d'un envoi : horodaté, pour que deux envois ne se mélangent pas. */
+export function attachmentsFolder(now: Date, suffix: string): string {
+  const p = (n: number) => String(n).padStart(2, "0")
+  const stamp = `${now.getFullYear()}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}${p(now.getSeconds())}`
+  return `${ATTACHMENTS_DIR}/${stamp}-${suffix.replace(/[^\w]/g, "").slice(0, 6) || "ha"}`
+}
+
+/**
+ * La consigne avec ses fichiers : les chemins relatifs au projet, à la fin,
+ * pour que l'agent sache qu'ils existent et où. Sans texte, une consigne par
+ * défaut qui dit de les regarder.
+ */
+export function promptWithAttachments(text: string, paths: string[]): string {
+  if (paths.length === 0) return text
+  const list = paths.map((p) => `- ${p}`).join("\n")
+  const head = text.trim() || "Look at the attached file" + (paths.length > 1 ? "s." : ".")
+  return cleanPrompt(`${head}\n\nAttached file${paths.length > 1 ? "s" : ""} (sent from Home Assistant, saved in this project):\n${list}`)
+}
+
 export type HaCommand =
-  | { command: "prompt"; cmd_id: string; args: { session_id: string; text: string } }
+  | { command: "prompt"; cmd_id: string; args: { session_id: string; text: string; files: HaAttachment[] } }
   | { command: "stop"; cmd_id: string; args: { session_id: string } }
   | { command: "read"; cmd_id: string; args: { session_id: string; turns: number } }
   | { command: "projects"; cmd_id: string; args: Record<string, never> }
   | { command: "open_project"; cmd_id: string; args: { project: string } }
   | { command: "history"; cmd_id: string; args: { project: string } }
-  | { command: "start_session"; cmd_id: string; args: { project: string; harness: AgentKind | null; model: string | null; prompt: string; name: string } }
+  | { command: "start_session"; cmd_id: string; args: { project: string; harness: AgentKind | null; model: string | null; prompt: string; name: string; files: HaAttachment[] } }
   | { command: "resume_session"; cmd_id: string; args: { session_id: string } }
   | { command: "browser"; cmd_id: string; args: HaBrowserArgs }
 
@@ -599,7 +698,9 @@ export function parseCommand(event: unknown): HaCommand | null {
   switch (e.command) {
     case "prompt": {
       const text = cleanPrompt(args.text)
-      return sessionId && text ? { command: "prompt", cmd_id, args: { session_id: sessionId, text } } : null
+      const files = parseAttachments(args.files)
+      // Des fichiers sans texte, c'est une consigne : « regarde ça ».
+      return sessionId && files && (text || files.length) ? { command: "prompt", cmd_id, args: { session_id: sessionId, text, files } } : null
     }
     case "stop":
       return sessionId ? { command: "stop", cmd_id, args: { session_id: sessionId } } : null
@@ -616,6 +717,8 @@ export function parseCommand(event: unknown): HaCommand | null {
       const harness = typeof args.harness === "string" && args.harness.trim() ? args.harness.trim().toLowerCase() : null
       if (harness !== null && !isAgentKind(harness)) return null
       const model = textArg(args.model, 120)
+      const files = parseAttachments(args.files)
+      if (!files) return null
       return {
         command: "start_session",
         cmd_id,
@@ -625,6 +728,7 @@ export function parseCommand(event: unknown): HaCommand | null {
           model: model && /^[\w.:/@+-]+$/.test(model) ? model : null,
           prompt: cleanPrompt(args.prompt),
           name: textArg(args.name, 60),
+          files,
         },
       }
     }
