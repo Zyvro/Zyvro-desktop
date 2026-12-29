@@ -156,7 +156,7 @@ eq("bornée", h.cleanPrompt("x".repeat(h.MAX_PROMPT + 50)).length, h.MAX_PROMPT)
 eq("commande prompt valide", h.parseCommand({ command: "prompt", cmd_id: "abc", args: { session_id: "s-1", text: " go " } }), {
   command: "prompt",
   cmd_id: "abc",
-  args: { session_id: "s-1", text: "go" },
+  args: { session_id: "s-1", text: "go", files: [] },
 })
 eq("prompt vide refusé", h.parseCommand({ command: "prompt", cmd_id: "abc", args: { session_id: "s-1", text: "\x1b\x03" } }), null)
 eq("session invalide refusée", h.parseCommand({ command: "stop", cmd_id: "abc", args: { session_id: "../x" } }), null)
@@ -176,7 +176,7 @@ eq("**un chemin inconnu n'est jamais ouvert**", "error" in h.matchProject("/etc"
 eq(
   "start_session validé",
   h.parseCommand({ command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "Codex", prompt: "go\x1b", name: "a\nb" } }),
-  { command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "codex", model: null, prompt: "go", name: "a b" } }
+  { command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "codex", model: null, prompt: "go", name: "a b", files: [] } }
 )
 eq("start_session : harnais inconnu refusé", h.parseCommand({ command: "start_session", cmd_id: "c1", args: { project: "golf", harness: "bash" } }), null)
 eq("start_session : modèle douteux ignoré", h.parseCommand({ command: "start_session", cmd_id: "c1", args: { project: "golf", model: "x; rm" } }).args.model, null)
