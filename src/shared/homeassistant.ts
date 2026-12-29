@@ -9,7 +9,7 @@
 // Casa. L'intégration côté Home Assistant vit dans son propre dépôt
 // (Zyvro/Zyvro-homeassistant) et parle le même protocole, numéroté ici.
 
-import { parseTranscript, recordTitle, type AgentShellRecord, type Turn } from "./agentShell"
+import { MAX_TURN, parseTranscript, recordTitle, type AgentShellRecord, type Turn } from "./agentShell"
 import { isAgentKind, speaksCodex, type AgentKind } from "./harness"
 import { COORD_MAX, WHEEL_MAX, clampNumber, isMouseOp, type MouseOp } from "./browserControl"
 
@@ -290,10 +290,16 @@ export function lastExchange(turns: Turn[], limit = 600): { user: string; assist
   return { user, assistant }
 }
 
+/** Le plus long message que `read` rend : le panneau de Home Assistant montre
+ *  les réponses entières (une réponse de fin de tâche dépasse vite les 1 500
+ *  caractères qu'on garde pour l'assistant). Trente échanges à ce plafond
+ *  restent loin des 4 Mo qu'un message du websocket de Home Assistant admet. */
+export const READ_MAX_CHARS = 50_000
+
 /** Les derniers échanges, pour `read`. */
-export function recentTurns(kind: AgentKind, raw: string, count: number): Turn[] {
+export function recentTurns(kind: AgentKind, raw: string, count: number, maxChars: number = MAX_TURN): Turn[] {
   const n = Math.max(1, Math.min(30, Math.floor(count) || 6))
-  const turns = parseTranscript(kind, raw)
+  const turns = parseTranscript(kind, raw, Math.max(200, Math.min(READ_MAX_CHARS, Math.floor(maxChars) || MAX_TURN)))
   // Un « échange » commence à un message de la personne : on remonte jusqu'au
   // n-ième, outils et réponses compris.
   let seen = 0
@@ -496,7 +502,7 @@ export function promptWithAttachments(text: string, paths: string[]): string {
 export type HaCommand =
   | { command: "prompt"; cmd_id: string; args: { session_id: string; text: string; files: HaAttachment[] } }
   | { command: "stop"; cmd_id: string; args: { session_id: string } }
-  | { command: "read"; cmd_id: string; args: { session_id: string; turns: number } }
+  | { command: "read"; cmd_id: string; args: { session_id: string; turns: number; max_chars: number } }
   | { command: "projects"; cmd_id: string; args: Record<string, never> }
   | { command: "open_project"; cmd_id: string; args: { project: string } }
   | { command: "create_project"; cmd_id: string; args: { name: string; git: boolean } }
@@ -711,7 +717,18 @@ export function parseCommand(event: unknown): HaCommand | null {
     case "stop":
       return sessionId ? { command: "stop", cmd_id, args: { session_id: sessionId } } : null
     case "read":
-      return sessionId ? { command: "read", cmd_id, args: { session_id: sessionId, turns: typeof args.turns === "number" ? args.turns : 6 } } : null
+      return sessionId
+        ? {
+            command: "read",
+            cmd_id,
+            args: {
+              session_id: sessionId,
+              turns: typeof args.turns === "number" ? args.turns : 6,
+              // Absent (assistant, ancienne intégration) : la longueur d'avant.
+              max_chars: typeof args.max_chars === "number" && Number.isFinite(args.max_chars) ? Math.max(200, Math.min(READ_MAX_CHARS, Math.floor(args.max_chars))) : MAX_TURN,
+            },
+          }
+        : null
     case "projects":
       return { command: "projects", cmd_id, args: {} }
     case "open_project":

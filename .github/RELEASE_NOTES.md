@@ -47,6 +47,13 @@ shasum -a 256 ~/Downloads/Zyvro*        # macOS
 certutil -hashfile Zyvro*.exe SHA256    # Windows
 ```
 
+## New in alpha.114
+
+**Whole messages in Home Assistant's Zyvro panel.** The panel showed an agent's
+answers cut short. It now reads the open conversation with full messages, up
+to 50,000 characters each. The assistant still gets the short version, which
+keeps its context small.
+
 ## New in alpha.113
 
 **Files from Home Assistant reach the agent.** An instruction sent from Home

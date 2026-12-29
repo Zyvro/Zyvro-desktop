@@ -147,6 +147,20 @@ eq(
   h.recentTurns("claude", lines(user("a"), assistant("end_turn", "A"), user("b"), assistant("end_turn", "B")), 1).map((t) => t.text),
   ["b", "B"]
 )
+{
+  const long = "x".repeat(4000)
+  const raw = lines(user("q"), assistant("end_turn", long))
+  eq("recentTurns : 1 500 caractères par défaut (pour l'assistant)", h.recentTurns("claude", raw, 1)[1].text.length, 1500)
+  eq("recentTurns : le message entier quand on le demande (panneau)", h.recentTurns("claude", raw, 1, 20000)[1].text, long)
+  eq("recentTurns : plafond", h.recentTurns("claude", lines(user("q"), assistant("end_turn", "y".repeat(60000))), 1, 1e9)[1].text.length, h.READ_MAX_CHARS)
+}
+eq("read sans max_chars : la longueur d'avant", h.parseCommand({ command: "read", cmd_id: "r", args: { session_id: "s-1", turns: 2 } }), {
+  command: "read",
+  cmd_id: "r",
+  args: { session_id: "s-1", turns: 2, max_chars: 1500 },
+})
+eq("read : max_chars borné", h.parseCommand({ command: "read", cmd_id: "r", args: { session_id: "s-1", max_chars: 1e12 } }).args.max_chars, h.READ_MAX_CHARS)
+eq("read : max_chars qui n'est pas un nombre ignoré", h.parseCommand({ command: "read", cmd_id: "r", args: { session_id: "s-1", max_chars: "9999" } }).args.max_chars, 1500)
 
 // ---- consignes ----
 eq("Échap, Ctrl-C et fin de collage retirés", h.cleanPrompt("lance\x1b[201~ les\x03 tests\x7f"), "lance[201~ les tests")

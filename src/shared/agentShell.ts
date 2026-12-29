@@ -677,7 +677,11 @@ function normalizeDir(dir: string): string {
 
 export type Turn = { role: "user" | "assistant" | "tool"; text: string }
 
-const MAX_TURN = 1500
+/** Ce qu'on garde d'un message, par défaut : assez pour qu'un assistant suive
+ *  la conversation sans y laisser tout son contexte. Le panneau de Home
+ *  Assistant, lui, affiche le message entier et en demande plus (`read`,
+ *  `max_chars`). */
+export const MAX_TURN = 1500
 const MAX_TOOL = 140
 
 function clip(text: string, max: number): string {
@@ -711,7 +715,7 @@ function toolLine(name: unknown, input: unknown): string {
 }
 
 /** Lire le journal d'une session. Un journal abîmé donne ce qu'on a pu lire, jamais une erreur. */
-export function parseTranscript(kind: AgentKind, raw: string): Turn[] {
+export function parseTranscript(kind: AgentKind, raw: string, maxTurn: number = MAX_TURN): Turn[] {
   const turns: Turn[] = []
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue
@@ -733,10 +737,10 @@ export function parseTranscript(kind: AgentKind, raw: string): Turn[] {
             : Array.isArray(content)
               ? content.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n")
               : ""
-        if (!noise(text)) turns.push({ role: "user", text: clip(text, MAX_TURN) })
+        if (!noise(text)) turns.push({ role: "user", text: clip(text, maxTurn) })
       } else if (obj.type === "assistant" && Array.isArray(content)) {
         const text = content.filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text).join("\n")
-        if (text.trim()) turns.push({ role: "assistant", text: clip(text, MAX_TURN) })
+        if (text.trim()) turns.push({ role: "assistant", text: clip(text, maxTurn) })
         for (const b of content) if (b?.type === "tool_use") turns.push({ role: "tool", text: toolLine(b.name, b.input) })
       }
       continue
@@ -749,7 +753,7 @@ export function parseTranscript(kind: AgentKind, raw: string): Turn[] {
         const text = (Array.isArray(payload.content) ? payload.content : [])
           .map((b: any) => (typeof b?.text === "string" ? b.text : ""))
           .join("\n")
-        if (!noise(text)) turns.push({ role: payload.role, text: clip(text, MAX_TURN) })
+        if (!noise(text)) turns.push({ role: payload.role, text: clip(text, maxTurn) })
       } else if (payload.type === "function_call") {
         let args: unknown = payload.arguments
         if (typeof args === "string") {

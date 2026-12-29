@@ -900,7 +900,7 @@ export class HomeAssistantLink {
       if (!agent) throw new Error("That agent session is not open in Zyvro Studio anymore.")
       if (command.command === "read") {
         const raw = agent.record.sessionId ? readTranscript(agent.record.kind, agent.record.sessionId) : null
-        const turns = raw ? recentTurns(agent.record.kind, raw, command.args.turns) : []
+        const turns = raw ? recentTurns(agent.record.kind, raw, command.args.turns, command.args.max_chars) : []
         reply(true, { result: { turns } })
         return
       }
